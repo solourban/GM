@@ -892,6 +892,26 @@
     return true;
   }
 
+  function setRawText(text, options = {}) {
+    const value = String(text ?? '').slice(0, MAX_TEXT_LENGTH);
+    const caseKey = options.caseKey || currentCaseKey();
+    if (!caseKey) return false;
+    const shouldExtract = Boolean(options.extract) && value.trim() && parser();
+    activeCaseKey = caseKey;
+    activeDraft = {
+      version: 1,
+      rawText: value,
+      result: shouldExtract ? parser().parse(value) : null,
+      selected: {},
+      replace: {},
+      lastApply: null,
+      savedAt: '',
+    };
+    saveDraft(activeDraft, caseKey);
+    if (options.render !== false) renderMount(true);
+    return true;
+  }
+
   function scheduleMount(delay = 0) {
     window.clearTimeout(mountTimer);
     mountTimer = window.setTimeout(() => renderMount(), delay);
@@ -978,6 +998,7 @@
     clearDraft,
     renderReview,
     renderMount,
+    setRawText,
     draftSignature,
     candidateEntries,
     applyCandidates,

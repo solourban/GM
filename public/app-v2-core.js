@@ -1,11 +1,17 @@
 (() => {
   const state = {
     activeTab: 'search',
+    searchMode: 'lookup',
     status: 'idle',
     requestId: 0,
     raw: null,
     elapsed: '',
     error: '',
+    fetchFallback: null,
+    fetchReasonCode: '',
+    fetchBlocked: false,
+    documentMeta: null,
+    region: 'other',
     courtOptions: [],
     courtSupportCount: 0,
     courtSupportLoaded: false,
@@ -167,6 +173,15 @@
       .v2-step2-guide-item small { display:block; margin-top:5px; color:var(--ink-3); font-size:12px; line-height:1.45; }
       .v2-step2-card .v2-step-section { margin-top:0; border:1px solid var(--line); border-radius:14px; padding:14px; }
       .v2-step2-card .v2-step-section:first-of-type { margin-top:0; padding-top:14px; border-top:1px solid var(--line); }
+      .v2-search-mode { display:inline-flex; gap:4px; margin-top:14px; padding:4px; border:1px solid var(--line); border-radius:999px; background:var(--bg); max-width:100%; }
+      .v2-search-mode-btn { border:0; background:transparent; color:var(--ink-3); padding:8px 13px; border-radius:999px; font-size:12.5px; font-weight:900; cursor:pointer; white-space:nowrap; }
+      .v2-search-mode-btn.active { background:var(--accent); color:#fff; }
+      .v2-search-pane[hidden] { display:none !important; }
+      .v2-fallback-box { margin-top:14px; border:1px solid #fedf89; background:#fff9ec; border-radius:14px; padding:14px; display:grid; gap:10px; }
+      .v2-fallback-box strong { font-size:15px; color:#7a4d00; }
+      .v2-fallback-box p { margin:0; color:#7a4d00; font-size:13px; line-height:1.55; }
+      .v2-fallback-actions { display:flex; gap:8px; flex-wrap:wrap; }
+      @media (max-width:720px){ .v2-search-mode{width:100%;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));border-radius:14px}.v2-search-mode-btn{width:100%;white-space:normal} }
       .v2-step-section-head { display:flex; justify-content:space-between; align-items:flex-start; gap:12px; margin-bottom:10px; }
       .v2-step-section-head h4 { margin-bottom:4px; }
       .v2-step-section-head .v2-note { margin-top:0; }
@@ -215,16 +230,25 @@
     panels.innerHTML = `
       <section class="v2-panel ${state.activeTab === 'search' ? 'active' : ''}" data-panel="search">
         <div class="v2-card">
-          <div class="v2-card-head"><div><span class="v2-eyebrow">Step 1</span><h3>물건 검색</h3><p>사건번호로 대법원 경매정보의 기본정보를 조회하고, 입찰 전 검토 흐름으로 연결합니다.</p></div></div>
-          <div class="v2-form">
-            <label class="v2-field v2-court"><span>법원</span><select id="jiwonNmV2"></select></label>
-            <label class="v2-field"><span>연도</span><input id="saYearV2" type="text" value="2024" inputmode="numeric"></label>
-            <label class="v2-field v2-case"><span>사건번호</span><input id="saSerV2" type="text" placeholder="예: 110754" inputmode="numeric"></label>
-            <button id="btnFetchV2" class="v2-btn">물건 기본정보 조회</button>
+          <div class="v2-card-head"><div><span class="v2-eyebrow">Step 1</span><h3>물건 검색</h3><p>사건번호로 대법원 경매정보의 기본정보를 조회하거나, PDF·텍스트 문서로 바로 권리분석을 시작합니다.</p></div></div>
+          <div class="v2-search-mode" role="tablist" aria-label="분석 입력 방식">
+            <button type="button" class="v2-search-mode-btn ${state.searchMode === 'lookup' ? 'active' : ''}" data-search-mode="lookup" role="tab" aria-selected="${state.searchMode === 'lookup' ? 'true' : 'false'}">사건번호 조회</button>
+            <button type="button" class="v2-search-mode-btn ${state.searchMode === 'document' ? 'active' : ''}" data-search-mode="document" role="tab" aria-selected="${state.searchMode === 'document' ? 'true' : 'false'}">PDF·텍스트 분석</button>
           </div>
-          <p id="v2CourtCoverageNote" class="v2-note" data-court-coverage>지원 법원 목록을 확인 중입니다.</p>
-          <div id="v2FormMessage" class="v2-form-message"></div>
-          <p class="v2-note">Step 1 — 조회 결과는 아래 결과 영역에 고정 표시됩니다.</p>
+          <div class="v2-search-pane" data-search-pane="lookup" ${state.searchMode === 'document' ? 'hidden' : ''}>
+            <div class="v2-form">
+              <label class="v2-field v2-court"><span>법원</span><select id="jiwonNmV2"></select></label>
+              <label class="v2-field"><span>연도</span><input id="saYearV2" type="text" value="2024" inputmode="numeric"></label>
+              <label class="v2-field v2-case"><span>사건번호</span><input id="saSerV2" type="text" placeholder="예: 110754" inputmode="numeric"></label>
+              <button id="btnFetchV2" class="v2-btn">물건 기본정보 조회</button>
+            </div>
+            <p id="v2CourtCoverageNote" class="v2-note" data-court-coverage>지원 법원 목록을 확인 중입니다.</p>
+            <div id="v2FormMessage" class="v2-form-message"></div>
+            <p class="v2-note">Step 1 — 조회 결과는 아래 결과 영역에 고정 표시됩니다.</p>
+          </div>
+          <div class="v2-search-pane" data-search-pane="document" ${state.searchMode === 'lookup' ? 'hidden' : ''}>
+            <div id="v2DocumentPane"></div>
+          </div>
         </div>
       </section>
       <section class="v2-panel ${state.activeTab === 'bulk' ? 'active' : ''}" data-panel="bulk"><div class="v2-card"><div class="v2-card-head"><div><span class="v2-eyebrow">Batch</span><h3>여러 사건 일괄조회</h3><p>기본 조회 안정화 이후 연결합니다.</p></div></div></div></section>
@@ -235,6 +259,21 @@
     loadCourts();
     renderFormMessage();
     syncTabResultsVisibility();
+    setSearchMode(state.searchMode);
+    window.__auctionDocAnalyze?.mount?.();
+  }
+
+  function setSearchMode(mode) {
+    state.searchMode = mode === 'document' ? 'document' : 'lookup';
+    document.querySelectorAll('[data-search-mode]').forEach((btn) => {
+      const active = btn.dataset.searchMode === state.searchMode;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-selected', active ? 'true' : 'false');
+    });
+    document.querySelectorAll('[data-search-pane]').forEach((pane) => {
+      pane.hidden = pane.dataset.searchPane !== state.searchMode;
+    });
+    if (state.searchMode === 'document') window.__auctionDocAnalyze?.mount?.();
   }
 
   function ensureTabResultsSection() {
@@ -349,6 +388,9 @@
     setFormMessage('대법원 경매정보에서 기본정보를 조회하고 있습니다.', 'info');
     state.status = 'loading';
     state.error = '';
+    state.fetchFallback = null;
+    state.fetchReasonCode = '';
+    state.fetchBlocked = false;
     renderResults({ preserveSuccess: true });
 
     try {
@@ -356,11 +398,21 @@
       const res = await fetch('/api/fetch', { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify(payload) });
       const data = await res.json().catch(() => ({}));
       if (requestId !== state.requestId) return;
-      if (!res.ok || !data.ok) throw new Error(data.error || data.detail || '조회에 실패했습니다.');
+      const rawStatus = clean(data?.raw?.status);
+      const lookupFailed = !res.ok || !data.ok || (rawStatus && rawStatus !== 'ok');
+      if (lookupFailed) {
+        state.fetchReasonCode = clean(data.reasonCode || data?.raw?.reasonCode || '');
+        state.fetchFallback = data.fallback || data?.raw?.fallback || null;
+        state.fetchBlocked = Boolean(data.blocked || rawStatus === 'blocked' || state.fetchReasonCode === 'IPCHECK_FALSE');
+        throw new Error(data.error || data?.raw?.error || data.detail || '조회에 실패했습니다.');
+      }
       state.status = 'success';
       state.raw = data.raw;
       state.elapsed = data.elapsed || '';
       state.error = '';
+      state.fetchFallback = null;
+      state.fetchReasonCode = '';
+      state.fetchBlocked = false;
       state.interestedExpanded = false;
       state.step2Visible = false;
       state.report = null;
@@ -424,12 +476,33 @@
     };
   }
 
+  function renderFetchFallbackBox() {
+    const fallback = state.fetchFallback;
+    const blocked = state.fetchBlocked || state.fetchReasonCode === 'IPCHECK_FALSE';
+    if (!fallback && !blocked) return '';
+    const title = clean(fallback?.title) || (blocked ? '대법원 자동 조회 일시 차단' : 'PDF·텍스트로 바로 분석');
+    const message = clean(fallback?.message) || '등기부등본·매각물건명세서 PDF 파일을 업로드하거나 문서 텍스트를 붙여넣어 바로 권리분석을 이어갈 수 있습니다.';
+    const retryHint = clean(fallback?.retryHint) || (blocked ? '같은 IP에서 반복 호출하면 차단이 연장될 수 있어 자동으로 재시도하지 않습니다. 약 1시간 후 다시 시도하세요.' : '');
+    return `
+      <div class="v2-fallback-box" data-fetch-fallback>
+        <strong>${esc(title)}</strong>
+        <p>${esc(message)}</p>
+        ${retryHint ? `<p class="v2-note" style="margin-top:0;">${esc(retryHint)}</p>` : ''}
+        <div class="v2-fallback-actions">
+          <button type="button" class="v2-btn" data-action="fallback-pdf">PDF 업로드로 분석</button>
+          <button type="button" class="v2-secondary-btn" data-action="fallback-text">텍스트 붙여넣기로 분석</button>
+        </div>
+      </div>
+    `;
+  }
+
   function renderFetchFailureCard(mode = 'full') {
     const query = searchSnapshot();
     const recent = mode === 'recent';
-    const title = recent ? '최근 조회 실패' : '조회 실패';
+    const title = recent ? '최근 조회 실패' : (state.fetchBlocked ? '자동 조회 일시 차단' : '조회 실패');
     const queryText = [query.court, query.caseNo].filter(Boolean).join(' · ') || '입력값 확인 필요';
     const supportText = state.courtSupportLoaded ? `${state.courtSupportCount || state.courtOptions.length}곳` : '확인 중';
+    const hasFallback = Boolean(state.fetchFallback || state.fetchBlocked || state.fetchReasonCode);
     return `
       <section class="v2-result-card v2-error" data-fetch-failure-card>
         <div class="v2-result-head">
@@ -442,14 +515,17 @@
           <div class="v2-cta-row" style="margin-top:0;">
             <button class="v2-secondary-btn" data-action="retry-fetch">다시 조회</button>
             <button class="v2-small-btn" data-action="focus-search">입력값 확인</button>
+            ${hasFallback ? '' : '<button class="v2-small-btn" data-action="fallback-pdf">PDF·텍스트로 분석</button>'}
           </div>
         </div>
+        ${renderFetchFallbackBox()}
         <div class="v2-grid compact">
           ${info('현재 입력값', queryText, 'wide')}
           ${info('법원', query.court || '미선택')}
           ${info('사건연도', query.year || '-')}
           ${info('사건번호', query.serial || '-')}
           ${info('지원 법원', supportText)}
+          ${state.fetchReasonCode ? info('사유 코드', state.fetchReasonCode) : ''}
           <div class="v2-info wide">
             <div class="k">다음 확인 순서</div>
             <div class="v">법원·연도·사건번호를 원문 기준으로 다시 맞춰보세요.</div>
@@ -610,6 +686,18 @@
     return hasManualInput();
   }
 
+  const REGION_OPTIONS = [
+    ['other', '그 밖의 지역'],
+    ['seoul', '서울특별시'],
+    ['overcrowded', '과밀억제권역(서울 제외)·세종·용인·화성·김포'],
+    ['metro', '광역시(과밀·군 제외)·안산·광주·파주·이천·평택'],
+  ];
+
+  function renderRegionSelect() {
+    const current = state.region || 'other';
+    return `<label class="v2-field" style="grid-column:1 / -1;"><span>지역 구분 (소액임차인 최우선변제 기준)</span><select id="v2RegionSelect" data-region-select>${REGION_OPTIONS.map(([value, label]) => `<option value="${esc(value)}" ${value === current ? 'selected' : ''}>${esc(label)}</option>`).join('')}</select></label>`;
+  }
+
   function renderStep2() {
     const malsoReady = hasValue(state.manual.malso, ['date','holder','amount']);
     const tenantCount = filledRows(state.manual.tenants, ['name','moveIn','fixed','deposit']);
@@ -626,8 +714,8 @@
       ${renderStep2Guide()}
       <div id="v2SpecExtractorMount"></div>
       <div class="v2-step-section v2-step2-required">
-        ${renderStepSectionHead('1. 최선순위 권리', '말소기준권리 판단의 기준입니다. 접수일자와 권리종류를 원본 기준으로 입력하세요.', malsoReady)}
-        <div class="v2-input-grid">${input('malso.date','접수일자','예: 2020.05.01')}${select('malso.type','권리종류',['근저당권','저당권','압류','가압류','담보가등기','전세권','기타'])}${input('malso.holder','권리자','예: OO은행')}${input('malso.amount','채권금액','예: 120,000,000')}</div>
+        ${renderStepSectionHead('1. 최선순위 권리', '말소기준권리 판단의 기준입니다. 접수일자와 권리종류를 원본 기준으로 입력하세요. 설정일과 지역으로 소액임차인 시행령 표가 자동 적용됩니다.', malsoReady)}
+        <div class="v2-input-grid">${renderRegionSelect()}${input('malso.date','접수일자','예: 2020.05.01')}${select('malso.type','권리종류',['근저당권','저당권','압류','가압류','담보가등기','전세권','기타'])}${input('malso.holder','권리자','예: OO은행')}${input('malso.amount','채권금액','예: 120,000,000')}</div>
       </div>
       <div class="v2-step-section">
         ${renderStepSectionHead('2. 임차인', '매각물건명세서의 점유자, 전입일, 확정일자, 보증금을 입력합니다.', tenantCount > 0, '<button class="v2-small-btn" data-action="add-tenant">임차인 추가</button>')}
@@ -680,7 +768,7 @@
     state.analyzeError = '';
     renderResults({ keepScroll:true });
     try {
-      const res = await fetch('/api/analyze', { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ raw: state.raw, manual: manualForAnalyze(), region:'other' }) });
+      const res = await fetch('/api/analyze', { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ raw: state.raw, manual: manualForAnalyze(), region: state.region || 'other' }) });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.ok) throw new Error(data.error || data.detail || '권리분석에 실패했습니다.');
       state.report = data.report;
@@ -727,7 +815,11 @@
     const rights = Array.isArray(r.rights) ? r.rights : [];
     const inherited = Number(r.inherited?.total || 0);
     const items = [`입력 임차인 ${tenants.length}명 기준으로 대항력 여부를 1차 판단했습니다.`, inherited > 0 ? `인수 가능 금액이 ${inherited.toLocaleString('ko-KR')}원으로 계산되었습니다.` : '현재 입력 기준으로 인수금액은 0원으로 계산되었습니다.'];
-    return `<section class="v2-result-card analysis" id="analysisCard"><span class="v2-risk-badge ${cls}">위험도 ${label}</span><h3>권리분석 결과</h3><p class="v2-note">${esc(state.reportAt)} 기준 실행 결과입니다.</p><div class="v2-grid compact">${info('위험 등급', label)}${info('인수금액', won(inherited))}${info('임차인', `${tenants.length}명`)}${info('권리', `${rights.length}건`)}</div><ul class="v2-analysis-list">${items.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>${renderTenantDetails(tenants)}${renderRightDetails(rights)}<div class="v2-analysis-next"><h4>분석 후 확인 순서</h4><ol><li>매각물건명세서·등기부 원문과 입력값이 일치하는지 재확인</li><li>인수금액과 명도·수리·체납 비용을 입찰가 계산에 반영</li><li>입찰가·필요 현금 계산 카드에서 보수적으로 수익성을 점검</li></ol><div class="v2-cta-row"><button class="v2-secondary-btn" data-action="scroll-bid-plan">입찰가·자금 계산 보기</button><button class="v2-secondary-btn" data-action="scroll-essential-docs">필수 문서 확인 보기</button></div></div><p class="v2-note">이 결과는 입력값 기반 1차 판단입니다. 실제 입찰 전 등기부, 매각물건명세서, 전입세대열람, 현장조사를 다시 확인해야 합니다.</p></section>`;
+    const choiAllocations = (Array.isArray(r.baedang?.allocations) ? r.baedang.allocations : []).filter((a) => clean(a?.label).includes('소액임차인 최우선변제') && Number(a?.amount) > 0);
+    choiAllocations.forEach((a) => items.push(`${a.label}: ${Number(a.amount).toLocaleString('ko-KR')}원`));
+    const criteriaNote = clean(r.smallTenantCriteria?.note);
+    const criteriaHtml = criteriaNote ? `<div class="v2-info wide" style="margin-top:10px;"><div class="k">소액임차인 최우선변제 기준</div><div class="v" style="font-size:13px;font-weight:750;line-height:1.55">${esc(criteriaNote)}</div></div>` : '';
+    return `<section class="v2-result-card analysis" id="analysisCard"><span class="v2-risk-badge ${cls}">위험도 ${label}</span><h3>권리분석 결과</h3><p class="v2-note">${esc(state.reportAt)} 기준 실행 결과입니다.</p><div class="v2-grid compact">${info('위험 등급', label)}${info('인수금액', won(inherited))}${info('임차인', `${tenants.length}명`)}${info('권리', `${rights.length}건`)}</div>${criteriaHtml}<ul class="v2-analysis-list">${items.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>${renderTenantDetails(tenants)}${renderRightDetails(rights)}<div class="v2-analysis-next"><h4>분석 후 확인 순서</h4><ol><li>매각물건명세서·등기부 원문과 입력값이 일치하는지 재확인</li><li>인수금액과 명도·수리·체납 비용을 입찰가 계산에 반영</li><li>입찰가·필요 현금 계산 카드에서 보수적으로 수익성을 점검</li></ol><div class="v2-cta-row"><button class="v2-secondary-btn" data-action="scroll-bid-plan">입찰가·자금 계산 보기</button><button class="v2-secondary-btn" data-action="scroll-essential-docs">필수 문서 확인 보기</button></div></div><p class="v2-note">이 결과는 입력값 기반 1차 판단입니다. 실제 입찰 전 등기부, 매각물건명세서, 전입세대열람, 현장조사를 다시 확인해야 합니다.</p></section>`;
   }
 
   function renderTenantDetails(tenants) {
@@ -768,6 +860,9 @@
       $(id)?.addEventListener('input', () => { if (state.formMessageType === 'error') setFormMessage('', 'info'); renderCourtCoverage(); });
       $(id)?.addEventListener('change', () => { if (state.formMessageType === 'error') setFormMessage('', 'info'); renderCourtCoverage(); });
     });
+    document.querySelectorAll('[data-search-mode]').forEach((btn) => {
+      btn.addEventListener('click', () => setSearchMode(btn.dataset.searchMode));
+    });
   }
 
   function bindResultControls() {
@@ -782,6 +877,17 @@
       if (action === 'open-step2') { openStep2(); return; }
       if (action === 'close-step2') { closeStep2(); return; }
       if (action === 'retry-fetch') { fetchCase(); return; }
+      if (action === 'fallback-pdf' || action === 'fallback-text') {
+        const fallbackMode = action === 'fallback-pdf' ? 'pdf' : 'text';
+        state.activeTab = 'search';
+        ensureHeaderTabs();
+        ensureHomePanels();
+        syncTabResultsVisibility();
+        setSearchMode('document');
+        document.querySelector('.hero')?.scrollIntoView({ behavior:'smooth', block:'start' });
+        setTimeout(() => window.__auctionDocAnalyze?.open?.(fallbackMode), 30);
+        return;
+      }
       if (action === 'focus-search') {
         $('saSerV2')?.focus();
         document.querySelector('.hero')?.scrollIntoView({ behavior:'smooth', block:'start' });
@@ -812,6 +918,12 @@
       setManual(inputEl.dataset.manualPath, inputEl.value);
     });
     root.addEventListener('change', (event) => {
+      const regionEl = event.target.closest('[data-region-select]');
+      if (regionEl) {
+        state.region = clean(regionEl.value) || 'other';
+        renderResults({ keepScroll:true });
+        return;
+      }
       const inputEl = event.target.closest('[data-manual-path]');
       if (!inputEl) return;
       setManual(inputEl.dataset.manualPath, inputEl.value);
@@ -839,13 +951,155 @@
     });
   }
 
+  function toInputDate(value) {
+    const text = clean(value);
+    const m = text.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    return m ? `${m[1]}.${m[2]}.${m[3]}.` : text;
+  }
+
+  function formatManualAmount(value) {
+    const text = clean(value);
+    if (!text) return '';
+    const digits = text.replace(/[^0-9]/g, '');
+    if (digits && /^[0-9,]+$/.test(text.replace(/원/g, ''))) return Number(digits).toLocaleString('ko-KR');
+    return text;
+  }
+
+  function firstMalsoFromRaw(raw) {
+    const keywords = ['근저당', '저당', '가압류', '압류', '담보가등기', '경매개시결정'];
+    const list = (Array.isArray(raw?.rights) ? raw.rights : [])
+      .map((r) => ({
+        date: clean(r?.['접수일자'] || r?.date),
+        type: clean(r?.['권리종류'] || r?.type) || '근저당권',
+        holder: clean(r?.['권리자'] || r?.holder),
+        amount: clean(r?.['채권금액'] ?? r?.amount ?? ''),
+      }))
+      .filter((r) => r.date && keywords.some((keyword) => r.type.includes(keyword)))
+      .sort((a, b) => a.date.localeCompare(b.date));
+    return list[0] || null;
+  }
+
+  function rawTenantsForManual(raw) {
+    return (Array.isArray(raw?.tenants) ? raw.tenants : [])
+      .map((t) => ({
+        name: clean(t?.['임차인'] || t?.['성명'] || t?.name),
+        moveIn: toInputDate(t?.['전입신고일자'] || t?.['전입일'] || t?.['전입'] || t?.moveIn),
+        fixed: toInputDate(t?.['확정일자'] || t?.fixed),
+        deposit: formatManualAmount(t?.['보증금'] || t?.['임차보증금'] || t?.deposit),
+      }))
+      .filter((t) => hasValue(t, ['name', 'moveIn', 'fixed', 'deposit']));
+  }
+
+  function prefillManualFromDocument(raw, { onlyEmpty = true } = {}) {
+    const malso = firstMalsoFromRaw(raw);
+    const malsoEmpty = !hasValue(state.manual.malso, ['date', 'holder', 'amount']);
+    if (malso && (!onlyEmpty || malsoEmpty)) {
+      state.manual.malso = {
+        date: toInputDate(malso.date),
+        type: malso.type || '근저당권',
+        holder: malso.holder,
+        amount: formatManualAmount(malso.amount),
+      };
+    }
+    const parsedTenants = rawTenantsForManual(raw);
+    if (parsedTenants.length) {
+      const tenantsEmpty = !state.manual.tenants.some((t) => hasValue(t, ['name', 'moveIn', 'fixed', 'deposit']));
+      if (!onlyEmpty || tenantsEmpty) state.manual.tenants = parsedTenants;
+    }
+  }
+
+  function applyDocumentTextToSpec(text) {
+    const trimmed = String(text || '').slice(0, 100000);
+    if (!trimmed) return false;
+    const api = window.__auctionSpecExtractor;
+    try {
+      if (api && typeof api.setRawText === 'function') return api.setRawText(trimmed, { render: true });
+      if (!api) return false;
+      const caseKey = window.__auctionCaseScope?.currentCaseKey?.() || '';
+      const prefix = api.STORAGE_PREFIX || 'auction-note:v2:spec-extraction:';
+      if (!caseKey) return false;
+      const draft = { version: 1, rawText: trimmed, result: null, selected: {}, replace: {}, lastApply: null, savedAt: new Date().toISOString() };
+      sessionStorage.setItem(`${prefix}${caseKey}`, JSON.stringify(draft));
+      api.renderMount?.(true);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function applyDocumentResult(payload, options = {}) {
+    const parsedRaw = payload?.raw && typeof payload.raw === 'object' ? payload.raw : null;
+    if (!parsedRaw) return false;
+    const extraction = payload.extraction && typeof payload.extraction === 'object' ? payload.extraction : {};
+    const meta = payload.document && typeof payload.document === 'object' ? payload.document : {};
+    const existingRaw = state.raw && typeof state.raw === 'object' ? state.raw : null;
+    const existingIsDocument = ['document', 'pdf', 'text'].includes(clean(existingRaw?.source));
+    const hasLookupCase = Boolean(existingRaw && !existingIsDocument && (existingRaw.caseNo || existingRaw.basic?.['사건번호'] || existingRaw.status === 'ok'));
+
+    if (!existingRaw || !hasLookupCase) {
+      const stamp = new Date();
+      const fallbackCaseNo = parsedRaw.caseNo || meta.caseNo || `문서-${stamp.getFullYear()}${String(stamp.getMonth() + 1).padStart(2, '0')}${String(stamp.getDate()).padStart(2, '0')}-${String(stamp.getHours()).padStart(2, '0')}${String(stamp.getMinutes()).padStart(2, '0')}`;
+      const fallbackCourt = parsedRaw.court || meta.court || '문서분석';
+      state.raw = {
+        ...parsedRaw,
+        source: parsedRaw.source || extraction.source || 'document',
+        status: 'ok',
+        caseNo: fallbackCaseNo,
+        court: fallbackCourt,
+        fetchedAt: stamp.toISOString(),
+        basic: {
+          ...(parsedRaw.basic || {}),
+          '사건번호': parsedRaw.basic?.['사건번호'] || fallbackCaseNo,
+          '법원': parsedRaw.basic?.['법원'] || fallbackCourt,
+        },
+      };
+      state.status = 'success';
+      state.error = '';
+      state.elapsed = '';
+      state.fetchFallback = null;
+      state.fetchReasonCode = '';
+      state.fetchBlocked = false;
+      state.interestedExpanded = false;
+      state.report = null;
+      state.analyzeError = '';
+      state.step2Visible = true;
+      normalizeManual();
+      prefillManualFromDocument(parsedRaw, { onlyEmpty: false });
+      state.documentMeta = { ...meta, extraction: { filename: extraction.filename || '', pages: extraction.pages ?? null, textLength: extraction.textLength || 0 } };
+      renderResults({ keepScroll: true });
+      if (extraction.text) applyDocumentTextToSpec(extraction.text);
+      setTimeout(() => window.__auctionWorkflowShell?.moveTo?.('input'), 0);
+      if (options.analyze !== false && canAnalyze()) {
+        setTimeout(async () => {
+          try { await runAnalyze(); } catch (_) {}
+          if (state.report) window.__auctionWorkflowShell?.moveTo?.('risk');
+        }, 60);
+      }
+      return true;
+    }
+
+    prefillManualFromDocument(parsedRaw, { onlyEmpty: true });
+    state.step2Visible = true;
+    state.analyzeError = '';
+    renderResults({ keepScroll: true });
+    if (extraction.text) applyDocumentTextToSpec(extraction.text);
+    setTimeout(() => window.__auctionWorkflowShell?.moveTo?.('input'), 0);
+    if (options.analyze !== false && canAnalyze()) {
+      setTimeout(async () => {
+        try { await runAnalyze(); } catch (_) {}
+        if (state.report) window.__auctionWorkflowShell?.moveTo?.('risk');
+      }, 60);
+    }
+    return true;
+  }
+
   function boot() {
     injectStyles();
     ensureHeaderTabs();
     ensureHomePanels();
     bindGlobal();
     renderResults();
-    window.__auctionV2 = { state, renderResults, openStep2, closeStep2, tabResultsRoot: ensureTabResultsSection, syncTabResultsVisibility };
+    window.__auctionV2 = { state, renderResults, openStep2, closeStep2, tabResultsRoot: ensureTabResultsSection, syncTabResultsVisibility, setSearchMode, applyDocumentResult, runAnalyze };
   }
 
   document.addEventListener('DOMContentLoaded', boot);

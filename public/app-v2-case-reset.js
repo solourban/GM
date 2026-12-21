@@ -343,7 +343,8 @@
       notice.id = 'v2CaseScopeNotice';
       notice.className = 'v2-cta-row';
       const title = step2.querySelector('h3');
-      if (title?.nextSibling) step2.insertBefore(notice, title.nextSibling);
+      if (title?.parentNode && title.parentNode !== step2) title.parentNode.insertBefore(notice, title.nextSibling);
+      else if (title?.nextSibling) step2.insertBefore(notice, title.nextSibling);
       else step2.prepend(notice);
     }
     if (notice.dataset.caseResetSignature === identity.key) return;

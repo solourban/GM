@@ -266,7 +266,8 @@
       status.id = 'v2PersistStatus';
       status.className = 'v2-note';
       const title = step2.querySelector('h3');
-      if (title?.nextSibling) step2.insertBefore(status, title.nextSibling);
+      if (title?.parentNode && title.parentNode !== step2) title.parentNode.insertBefore(status, title.nextSibling);
+      else if (title?.nextSibling) step2.insertBefore(status, title.nextSibling);
       else step2.prepend(status);
     }
 

@@ -5,12 +5,304 @@
 const MALSO_KEYWORDS = ['근저당', '저당', '가압류', '압류', '담보가등기', '경매개시결정'];
 const ALWAYS_INHERIT = ['유치권', '법정지상권', '분묘기지권'];
 
-const CHOI_U_SEON = {
-  seoul: [165_000_000, 55_000_000],
-  overcrowded: [145_000_000, 48_000_000],
-  metro: [85_000_000, 28_000_000],
-  other: [75_000_000, 25_000_000],
+const SMALL_TENANT_REGION_KEYS = ['seoul', 'overcrowded', 'metro', 'other'];
+
+const SMALL_TENANT_REGION_LABELS = {
+  seoul: '서울특별시',
+  overcrowded: '과밀억제권역(서울 제외)·세종·용인·화성·김포',
+  metro: '광역시(과밀·군 제외)·안산·광주·파주·이천·평택',
+  other: '그 밖의 지역',
 };
+
+const SMALL_TENANT_REGION_ALIASES = {
+  seoul: 'seoul',
+  '서울': 'seoul',
+  '서울특별시': 'seoul',
+  overcrowded: 'overcrowded',
+  overcrowded_area: 'overcrowded',
+  '과밀억제권역': 'overcrowded',
+  '과밀': 'overcrowded',
+  metro: 'metro',
+  metropolitan: 'metro',
+  '광역시': 'metro',
+  other: 'other',
+  etc: 'other',
+  '기타': 'other',
+  '그밖의지역': 'other',
+};
+
+// 주택임대차보호법 시행령 제10조·제11조 소액임차인 최우선변제 기준표 개정 연혁.
+// 부칙에 따라 임차주택에 대한 담보물권(근저당 등) 취득 시점의 시행령을 적용한다.
+// 각 항목: [보증금 상한, 최우선변제 한도] (원 단위)
+const SMALL_TENANT_SCHEDULE = [
+  {
+    effectiveFrom: '1984-06-14',
+    amendedAt: '1984-06-14',
+    decree: '대통령령 제11441호',
+    tiers: {
+      metropolitan: [3_000_000, 3_000_000],
+      other: [2_000_000, 2_000_000],
+    },
+    regionTier: { seoul: 'metropolitan', metro: 'metropolitan', overcrowded: 'other', other: 'other' },
+    tierLabels: { metropolitan: '특별시·직할시', other: '그 밖의 지역' },
+  },
+  {
+    effectiveFrom: '1987-12-01',
+    amendedAt: '1987-12-01',
+    decree: '대통령령 제12283호',
+    tiers: {
+      metropolitan: [5_000_000, 5_000_000],
+      other: [4_000_000, 4_000_000],
+    },
+    regionTier: { seoul: 'metropolitan', metro: 'metropolitan', overcrowded: 'other', other: 'other' },
+    tierLabels: { metropolitan: '특별시·직할시', other: '그 밖의 지역' },
+  },
+  {
+    effectiveFrom: '1990-02-19',
+    amendedAt: '1990-02-19',
+    decree: '대통령령 제12930호',
+    tiers: {
+      metropolitan: [20_000_000, 7_000_000],
+      other: [15_000_000, 5_000_000],
+    },
+    regionTier: { seoul: 'metropolitan', metro: 'metropolitan', overcrowded: 'other', other: 'other' },
+    tierLabels: { metropolitan: '특별시·직할시', other: '그 밖의 지역' },
+  },
+  {
+    effectiveFrom: '1995-10-19',
+    amendedAt: '1995-10-19',
+    decree: '대통령령 제14785호',
+    tiers: {
+      metropolitan: [30_000_000, 12_000_000],
+      other: [20_000_000, 8_000_000],
+    },
+    regionTier: { seoul: 'metropolitan', metro: 'metropolitan', overcrowded: 'other', other: 'other' },
+    tierLabels: { metropolitan: '특별시·광역시(군지역 제외)', other: '그 밖의 지역' },
+  },
+  {
+    effectiveFrom: '2001-09-15',
+    amendedAt: '2001-09-15',
+    decree: '대통령령 제17360호',
+    tiers: {
+      overcrowdedArea: [40_000_000, 16_000_000],
+      metro: [35_000_000, 14_000_000],
+      other: [30_000_000, 12_000_000],
+    },
+    regionTier: { seoul: 'overcrowdedArea', overcrowded: 'overcrowdedArea', metro: 'metro', other: 'other' },
+    tierLabels: {
+      overcrowdedArea: '수도권 과밀억제권역(서울 포함)',
+      metro: '광역시(군지역·인천광역시 제외)',
+      other: '그 밖의 지역',
+    },
+  },
+  {
+    effectiveFrom: '2008-08-21',
+    amendedAt: '2008-08-21',
+    decree: '대통령령 제20971호',
+    tiers: {
+      overcrowdedArea: [60_000_000, 20_000_000],
+      metro: [50_000_000, 17_000_000],
+      other: [40_000_000, 14_000_000],
+    },
+    regionTier: { seoul: 'overcrowdedArea', overcrowded: 'overcrowdedArea', metro: 'metro', other: 'other' },
+    tierLabels: {
+      overcrowdedArea: '수도권 과밀억제권역(서울 포함)',
+      metro: '광역시(군지역·인천광역시 제외)',
+      other: '그 밖의 지역',
+    },
+  },
+  {
+    effectiveFrom: '2010-07-26',
+    amendedAt: '2010-07-21',
+    decree: '대통령령 제22284호',
+    tiers: {
+      seoul: [75_000_000, 25_000_000],
+      overcrowded: [65_000_000, 22_000_000],
+      metro: [55_000_000, 19_000_000],
+      other: [40_000_000, 14_000_000],
+    },
+    regionTier: { seoul: 'seoul', overcrowded: 'overcrowded', metro: 'metro', other: 'other' },
+    tierLabels: {
+      seoul: '서울특별시',
+      overcrowded: '과밀억제권역(서울 제외)',
+      metro: '광역시(과밀억제권역·군지역 제외)·안산·용인·김포·광주시',
+      other: '그 밖의 지역',
+    },
+  },
+  {
+    effectiveFrom: '2014-01-01',
+    amendedAt: '2013-12-30',
+    decree: '대통령령 제25035호',
+    tiers: {
+      seoul: [95_000_000, 32_000_000],
+      overcrowded: [80_000_000, 27_000_000],
+      metro: [60_000_000, 20_000_000],
+      other: [45_000_000, 15_000_000],
+    },
+    regionTier: { seoul: 'seoul', overcrowded: 'overcrowded', metro: 'metro', other: 'other' },
+    tierLabels: {
+      seoul: '서울특별시',
+      overcrowded: '과밀억제권역(서울 제외)',
+      metro: '광역시(과밀억제권역·군지역 제외)·안산·용인·김포·광주시',
+      other: '그 밖의 지역',
+    },
+  },
+  {
+    effectiveFrom: '2016-03-31',
+    amendedAt: '2016-03-31',
+    decree: '대통령령 제27078호',
+    tiers: {
+      seoul: [100_000_000, 34_000_000],
+      overcrowded: [80_000_000, 27_000_000],
+      metro: [60_000_000, 20_000_000],
+      other: [50_000_000, 17_000_000],
+    },
+    regionTier: { seoul: 'seoul', overcrowded: 'overcrowded', metro: 'metro', other: 'other' },
+    tierLabels: {
+      seoul: '서울특별시',
+      overcrowded: '과밀억제권역(서울 제외)',
+      metro: '광역시(과밀억제권역·군지역 제외)·세종·안산·용인·김포·광주시',
+      other: '그 밖의 지역',
+    },
+  },
+  {
+    effectiveFrom: '2018-09-18',
+    amendedAt: '2018-09-18',
+    decree: '대통령령 제29162호',
+    tiers: {
+      seoul: [110_000_000, 37_000_000],
+      overcrowded: [100_000_000, 34_000_000],
+      metro: [60_000_000, 20_000_000],
+      other: [50_000_000, 17_000_000],
+    },
+    regionTier: { seoul: 'seoul', overcrowded: 'overcrowded', metro: 'metro', other: 'other' },
+    tierLabels: {
+      seoul: '서울특별시',
+      overcrowded: '과밀억제권역(서울 제외)·세종·용인·화성시',
+      metro: '광역시(과밀억제권역·군지역 제외)·안산·김포·광주·파주시',
+      other: '그 밖의 지역',
+    },
+  },
+  {
+    effectiveFrom: '2021-05-11',
+    amendedAt: '2021-05-11',
+    decree: '대통령령 제31673호',
+    tiers: {
+      seoul: [150_000_000, 50_000_000],
+      overcrowded: [130_000_000, 43_000_000],
+      metro: [70_000_000, 23_000_000],
+      other: [60_000_000, 20_000_000],
+    },
+    regionTier: { seoul: 'seoul', overcrowded: 'overcrowded', metro: 'metro', other: 'other' },
+    tierLabels: {
+      seoul: '서울특별시',
+      overcrowded: '과밀억제권역(서울 제외)·세종·용인·화성·김포시',
+      metro: '광역시(과밀억제권역·군지역 제외)·안산·광주·파주·이천·평택시',
+      other: '그 밖의 지역',
+    },
+  },
+  {
+    effectiveFrom: '2023-02-21',
+    amendedAt: '2023-02-21',
+    decree: '대통령령 제33254호',
+    tiers: {
+      seoul: [165_000_000, 55_000_000],
+      overcrowded: [145_000_000, 48_000_000],
+      metro: [85_000_000, 28_000_000],
+      other: [75_000_000, 25_000_000],
+    },
+    regionTier: { seoul: 'seoul', overcrowded: 'overcrowded', metro: 'metro', other: 'other' },
+    tierLabels: {
+      seoul: '서울특별시',
+      overcrowded: '과밀억제권역(서울 제외)·세종·용인·화성·김포시',
+      metro: '광역시(과밀억제권역·군지역 제외)·안산·광주·파주·이천·평택시',
+      other: '그 밖의 지역',
+    },
+  },
+];
+
+// 하위 호환용 최신(2023.2.21. 시행) 표
+const CHOI_U_SEON = SMALL_TENANT_SCHEDULE[SMALL_TENANT_SCHEDULE.length - 1].tiers;
+
+function normalizeRegionKey(region) {
+  const key = String(region || '').trim().toLowerCase().replace(/\s+/g, '');
+  return SMALL_TENANT_REGION_ALIASES[key] || (SMALL_TENANT_REGION_KEYS.includes(key) ? key : 'other');
+}
+
+function formatIsoDateKorean(iso) {
+  if (!isValidDateString(iso)) return iso || '';
+  const [y, m, d] = iso.split('-').map(Number);
+  return `${y}.${m}.${d}.`;
+}
+
+function resolveSmallTenantCriteria({ date = '', region = 'other' } = {}) {
+  const regionKey = normalizeRegionKey(region);
+  const latest = SMALL_TENANT_SCHEDULE[SMALL_TENANT_SCHEDULE.length - 1];
+  const basisDate = normalizeDate(date || '');
+  const hasValidDate = isValidDateString(basisDate);
+  const hasDateInput = Boolean(String(date || '').trim());
+
+  if (hasValidDate && basisDate < SMALL_TENANT_SCHEDULE[0].effectiveFrom) {
+    return {
+      region: regionKey,
+      regionGroup: regionKey,
+      regionLabel: SMALL_TENANT_REGION_LABELS[regionKey],
+      basisDate,
+      basisSource: 'malso',
+      beforeFirstEffective: true,
+      effectiveFrom: '',
+      amendedAt: '',
+      decree: '',
+      depositLimit: 0,
+      priorityLimit: 0,
+      note: `${formatIsoDateKorean(basisDate)} 설정 담보물권은 소액임차인 최우선변제 기준이 처음 시행된 1984.6.14. 이전이어서 최우선변제금을 0원으로 계산했습니다.`,
+    };
+  }
+
+  let entry = latest;
+  let basisSource = 'fallback';
+  if (hasValidDate) {
+    basisSource = 'malso';
+    for (const candidate of SMALL_TENANT_SCHEDULE) {
+      if (candidate.effectiveFrom <= basisDate) entry = candidate;
+      else break;
+    }
+  }
+
+  const tierKey = entry.regionTier[regionKey] || entry.regionTier.other;
+  const [depositLimit, priorityLimit] = entry.tiers[tierKey] || entry.tiers.other;
+  const tierLabel = entry.tierLabels[tierKey] || SMALL_TENANT_REGION_LABELS[regionKey] || '그 밖의 지역';
+  const effectiveLabel = formatIsoDateKorean(entry.effectiveFrom);
+  const decreeLabel = entry.decree ? ` (${entry.decree})` : '';
+  const amountText = depositLimit > 0
+    ? `보증금 ${formatMoney(depositLimit)} 이하, 최우선변제 ${formatMoney(priorityLimit)} (${tierLabel})`
+    : `소액임차인 기준 없음 (${tierLabel})`;
+  let note = '';
+  if (basisSource === 'malso') {
+    note = `${formatIsoDateKorean(basisDate)} 설정 담보물권 기준 ${effectiveLabel} 시행령${decreeLabel} 적용 — ${amountText}`;
+  } else if (hasDateInput) {
+    note = `말소기준권리 설정일(${cleanText(date)})을 날짜로 확인할 수 없어 최신 ${effectiveLabel} 시행령${decreeLabel} 기준표를 적용했습니다 — ${amountText}`;
+  } else {
+    note = `말소기준권리 설정일이 없어 최신 ${effectiveLabel} 시행령${decreeLabel} 기준표를 적용했습니다 — ${amountText}`;
+  }
+
+  return {
+    region: regionKey,
+    regionGroup: regionKey,
+    regionLabel: SMALL_TENANT_REGION_LABELS[regionKey],
+    tier: tierKey,
+    tierLabel,
+    basisDate: hasValidDate ? basisDate : null,
+    basisSource,
+    beforeFirstEffective: false,
+    effectiveFrom: entry.effectiveFrom,
+    amendedAt: entry.amendedAt,
+    decree: entry.decree,
+    depositLimit,
+    priorityLimit,
+    note,
+  };
+}
 
 function parseMoney(s) {
   if (!s) return 0;
@@ -260,7 +552,7 @@ function analyzeTenants(tenants, malso) {
   });
 }
 
-function simulateBaedang(bidPrice, rights, tenants, region) {
+function simulateBaedang(bidPrice, rights, tenants, region, criteria) {
   const safeBid = Math.max(0, Number(bidPrice || 0));
   let remain = safeBid;
   const allocations = [];
@@ -269,11 +561,13 @@ function simulateBaedang(bidPrice, rights, tenants, region) {
   allocations.push({ order: 1, label: '경매집행비용(임의 추정 3%)', amount: cost });
   remain = Math.max(0, remain - cost);
 
-  const [limit, maxAmt] = CHOI_U_SEON[region] || CHOI_U_SEON.other;
+  const resolved = criteria || resolveSmallTenantCriteria({ date: '', region });
+  const limit = Number(resolved.depositLimit || 0);
+  const maxAmt = Number(resolved.priorityLimit || 0);
   const half = Math.floor(safeBid / 2);
   let choiTotal = 0;
   tenants.forEach((t) => {
-    if (t.deposit > 0 && t.deposit <= limit) {
+    if (limit > 0 && maxAmt > 0 && t.deposit > 0 && t.deposit <= limit) {
       const allow = Math.max(0, Math.min(t.deposit, maxAmt, half - choiTotal));
       if (allow > 0) {
         allocations.push({ order: 2, label: `소액임차인 최우선변제 (${t.name || '임차인'})`, amount: allow });
@@ -461,6 +755,9 @@ function generateExplanation(rep) {
     danger: `대항력 임차인 또는 인수 가능 권리가 있습니다. 표시된 인수 추정금액은 배당 후 미배당액 기준의 1차 추정이며, 실제 배당 결과에 따라 보증금 전액 인수 가능성까지 확인해야 합니다.`,
   }[rep.risk.level] || '원본 서류 재확인이 필요합니다.';
   lines.push(`<p><b>4. 총평 · ${rep.risk.level.toUpperCase()}</b><br>${total}</p>`);
+  if (rep.smallTenantCriteria?.note) {
+    lines.push(`<p><b>5. 소액임차인 기준</b><br>${rep.smallTenantCriteria.note}</p>`);
+  }
   return lines.join('');
 }
 
@@ -478,7 +775,8 @@ function analyzeCase(raw, region = 'other') {
   const minBid = parseMoney(basic['최저매각가격'] || basic['최저가']);
   const appraisal = parseMoney(basic['감정평가액'] || basic['감정가']);
 
-  const baedang = simulateBaedang(minBid || appraisal || 100_000_000, analyzedRights, tenants, effectiveRegion);
+  const smallTenantCriteria = resolveSmallTenantCriteria({ date: malso?.date || '', region: effectiveRegion });
+  const baedang = simulateBaedang(minBid || appraisal || 100_000_000, analyzedRights, tenants, effectiveRegion, smallTenantCriteria);
   const inherited = calculateInherited(analyzedRights, tenants);
   const risk = assessRisk(analyzedRights, tenants, inherited, minBid, malso);
   const bidRec = recommendBid(appraisal, minBid, inherited.total);
@@ -490,6 +788,7 @@ function analyzeCase(raw, region = 'other') {
     malso,
     rights: analyzedRights,
     tenants,
+    smallTenantCriteria,
     baedang,
     inherited,
     risk,
@@ -499,4 +798,11 @@ function analyzeCase(raw, region = 'other') {
   return { ...pre, explanation: generateExplanation(pre) };
 }
 
-module.exports = { analyzeCase, formatMoney };
+module.exports = {
+  analyzeCase,
+  formatMoney,
+  resolveSmallTenantCriteria,
+  normalizeRegionKey,
+  SMALL_TENANT_SCHEDULE,
+  CHOI_U_SEON,
+};

@@ -261,7 +261,7 @@ const firstManualSection = core.indexOf('1. 최선순위 권리');
 assert(mountIndex !== -1, 'stable Step 2 mount is missing');
 assert(firstManualSection !== -1 && mountIndex < firstManualSection, 'review mount must be above manual Step 2 fields');
 assert(core.includes('function manualForAnalyze()'), 'analyze-safe manual projection is missing');
-assert(core.includes("body: JSON.stringify({ raw: state.raw, manual: manualForAnalyze(), region:'other' })"), 'analyze request must exclude specReview');
+assert(core.includes("body: JSON.stringify({ raw: state.raw, manual: manualForAnalyze(), region: state.region || 'other' })"), 'analyze request must exclude specReview');
 assert(persist.includes('specReview: safeSpecReview(src?.specReview)'), 'persist restore must include specReview');
 assert(persist.includes('safe.specReview.occupants.length'), 'persist useful-data guard must include specReview');
 assert(caseReset.includes("const SPEC_DRAFT_STORAGE_PREFIX = 'auction-note:v2:spec-extraction:'"), 'case reset must know spec draft namespace');

@@ -130,6 +130,8 @@ const { analyzeCase } = require('./analyzer');
 const { fetchCase, courtSupport, listCourts } = require('./crawler');
 const { findAuctionsByDate } = require('./dateRecommendations');
 const { listPublicDataSources, dataGovernanceSummary } = require('./dataGovernance');
+const { extractPdfText, MAX_PDF_BYTES } = require('./pdfExtractor');
+const { parseAuctionDocument } = require('./documentParser');
 
 const RATE_LIMIT_WINDOW_MS = 60_000;
 const RATE_LIMIT_MAX = Number(process.env.RATE_LIMIT_MAX || 30);
@@ -1035,6 +1037,27 @@ function validateFetchLookupInput(body = {}) {
   };
 }
 
+function fetchFailureStatus(result) {
+  if (result?.status === 'blocked' || result?.reasonCode === 'IPCHECK_FALSE') return 503;
+  if (result?.reasonCode === 'COURT_NOT_SUPPORTED') return 400;
+  if (result?.reasonCode === 'CASE_NOT_FOUND_OR_EMPTY') return 404;
+  return 502;
+}
+
+function documentFallback(reasonCode, message) {
+  const textOnly = ['PDF_NO_TEXT', 'PDF_PASSWORD', 'PDF_INVALID', 'PDF_EXTRACT_FAILED', 'PDF_EXTRACT_TIMEOUT', 'PDF_TOO_LARGE', 'TEXT_EMPTY', 'TEXT_TOO_SHORT'].includes(reasonCode);
+  return {
+    recommended: true,
+    mode: textOnly ? 'text' : 'pdf_or_text',
+    reasonCode,
+    title: textOnly ? '텍스트 붙여넣기로 계속 분석' : 'PDF 업로드 또는 텍스트 붙여넣기로 분석',
+    message: `${message} 등기부등본·매각물건명세서 원문을 텍스트로 붙여넣어 분석을 이어가세요.`,
+    actions: textOnly
+      ? [{ id: 'paste_text', label: '텍스트 붙여넣기로 분석' }]
+      : [{ id: 'upload_pdf', label: 'PDF 업로드로 분석' }, { id: 'paste_text', label: '텍스트 붙여넣기로 분석' }],
+  };
+}
+
 app.post('/api/fetch', async (req, res) => {
   try {
     const input = validateFetchLookupInput(req.body || {});
@@ -1042,10 +1065,36 @@ app.post('/api/fetch', async (req, res) => {
       return res.status(400).json(errorBody(req, input.error, input.court ? { court: input.court } : {}));
     }
     const result = sanitizeFetchCaseResult(await fetchCase(input.value));
+    if (result.status !== 'ok') {
+      const reasonCode = result.reasonCode || 'LOOKUP_FAILED';
+      return res.status(fetchFailureStatus(result)).json(errorBody(req, result.error || '사건 조회에 실패했습니다.', {
+        reasonCode,
+        blocked: result.status === 'blocked',
+        retryAfterSeconds: result.retryAfterSeconds || null,
+        diagnosis: result.diagnosis || null,
+        fallback: result.fallback || null,
+        raw: result,
+        elapsed: result.elapsed,
+        court: input.court,
+      }));
+    }
     return res.json({ ok: true, raw: result, elapsed: result.elapsed, court: input.court, requestId: req.requestId });
   } catch (e) {
     logException('fetch', req, e);
-    return res.status(500).json(errorBody(req, '사건 조회 중 오류가 발생했습니다.'));
+    return res.status(500).json(errorBody(req, '사건 조회 중 오류가 발생했습니다.', {
+      reasonCode: 'SERVER_ERROR',
+      fallback: {
+        recommended: true,
+        mode: 'pdf_or_text',
+        reasonCode: 'SERVER_ERROR',
+        title: '사건번호 자동 조회를 계속할 수 없습니다',
+        message: '조회 중 서버 오류가 발생했습니다. PDF 업로드 또는 텍스트 붙여넣기로 분석을 이어가세요.',
+        actions: [
+          { id: 'upload_pdf', label: 'PDF 업로드로 분석' },
+          { id: 'paste_text', label: '텍스트 붙여넣기로 분석' },
+        ],
+      },
+    }));
   }
 });
 
@@ -1059,11 +1108,110 @@ app.post('/api/analyze', (req, res) => {
   }
 });
 
+const PDF_ANALYZE_TEXT_LIMIT = 120_000;
+const rawPdfBody = express.raw({ type: ['application/pdf', 'application/octet-stream'], limit: MAX_PDF_BYTES });
+
+function sanitizeUploadFilename(req) {
+  const header = req.headers?.['x-file-name'];
+  const rawValue = Array.isArray(header) ? header[0] : (header || req.query?.filename || '');
+  let decoded = String(rawValue || '');
+  try {
+    decoded = decodeURIComponent(decoded);
+  } catch (_) {
+    // 이미 디코딩된 파일명은 그대로 사용한다.
+  }
+  const base = decoded.split(/[\\/]/).pop().replace(/[<>`{}\u0000-\u001f]/g, '').trim();
+  return base.slice(0, 120) || 'document.pdf';
+}
+
+function textDocumentPayload(text, { filename, source }, req) {
+  const parsed = parseAuctionDocument(text, { filename, source });
+  const truncated = text.length > PDF_ANALYZE_TEXT_LIMIT;
+  const publicText = truncated ? text.slice(0, PDF_ANALYZE_TEXT_LIMIT) : text;
+  return {
+    ok: true,
+    extraction: {
+      filename,
+      source,
+      pages: null,
+      totalPages: null,
+      truncatedPages: false,
+      textLength: text.length,
+      text: publicText,
+      truncated,
+    },
+    document: parsed.meta,
+    warnings: parsed.warnings,
+    raw: parsed.raw,
+    requestId: req.requestId,
+  };
+}
+
+app.post('/api/analyze/pdf', rawPdfBody, async (req, res) => {
+  const filename = sanitizeUploadFilename(req);
+  try {
+    if (!Buffer.isBuffer(req.body) || !req.body.length) {
+      const message = 'PDF 파일 본문이 비어 있습니다. PDF 형식의 파일을 올려주세요.';
+      return res.status(400).json(errorBody(req, message, { reasonCode: 'PDF_EMPTY', fallback: documentFallback('PDF_EMPTY', message) }));
+    }
+    const extracted = await extractPdfText(req.body);
+    if (!extracted.ok) {
+      logException('analyze/pdf:extract', req, new Error(extracted.code || 'PDF_EXTRACT_FAILED'));
+      const status = extracted.code === 'PDF_TOO_LARGE' ? 413 : extracted.code === 'PDF_ENGINE_UNAVAILABLE' ? 500 : 422;
+      return res.status(status).json(errorBody(req, extracted.error, {
+        reasonCode: extracted.code,
+        fallback: documentFallback(extracted.code, extracted.error),
+      }));
+    }
+    if (!extracted.text || extracted.text.length < 10) {
+      const message = 'PDF에서 분석할 수 있는 텍스트를 찾지 못했습니다. 스캔 이미지 PDF는 OCR을 지원하지 않으니 텍스트를 직접 붙여넣어 주세요.';
+      return res.status(422).json(errorBody(req, message, { reasonCode: 'PDF_NO_TEXT', fallback: documentFallback('PDF_NO_TEXT', message) }));
+    }
+    const payload = textDocumentPayload(extracted.text, { filename, source: 'pdf' }, req);
+    payload.extraction.pages = extracted.pages;
+    payload.extraction.totalPages = extracted.totalPages;
+    payload.extraction.truncatedPages = extracted.truncatedPages;
+    if (extracted.truncatedPages) {
+      payload.warnings.push(`전체 ${extracted.totalPages}쪽 중 앞부분 ${extracted.pages}쪽만 텍스트를 추출했습니다.`);
+    }
+    return res.json(payload);
+  } catch (e) {
+    logException('analyze/pdf', req, e);
+    const message = 'PDF 분석 중 오류가 발생했습니다. 텍스트 붙여넣기로 분석을 이어가세요.';
+    return res.status(500).json(errorBody(req, message, { reasonCode: 'PDF_EXTRACT_FAILED', fallback: documentFallback('PDF_EXTRACT_FAILED', message) }));
+  }
+});
+
+app.post('/api/analyze/text', (req, res) => {
+  try {
+    const body = req.body || {};
+    const text = String(body.text || '').replace(/\r\n?/g, '\n').trim();
+    if (!text) {
+      return res.status(400).json(errorBody(req, '분석할 문서 텍스트를 입력해주세요.', { reasonCode: 'TEXT_EMPTY', fallback: documentFallback('TEXT_EMPTY', '텍스트가 비어 있습니다.') }));
+    }
+    if (text.length < 10) {
+      return res.status(400).json(errorBody(req, '분석할 수 있는 텍스트가 너무 짧습니다. 문서 원문을 더 붙여넣어 주세요.', { reasonCode: 'TEXT_TOO_SHORT', fallback: documentFallback('TEXT_TOO_SHORT', '텍스트가 너무 짧습니다.') }));
+    }
+    const filename = String(body.filename || '붙여넣은 텍스트').replace(/[<>`{}]/g, '').trim().slice(0, 80) || '붙여넣은 텍스트';
+    return res.json(textDocumentPayload(text, { filename, source: 'text' }, req));
+  } catch (e) {
+    logException('analyze/text', req, e);
+    return res.status(500).json(errorBody(req, '텍스트 분석 중 오류가 발생했습니다.'));
+  }
+});
+
 app.use((req, res) => {
   res.status(404).json(errorBody(req, '찾을 수 없는 경로입니다.'));
 });
 
 app.use((err, req, res, next) => {
+  if (err?.type === 'entity.too.large' || err?.status === 413) {
+    logException('unhandled:too_large', req, err);
+    return res.status(413).json(errorBody(req, '업로드 가능한 크기를 초과했습니다. PDF는 20MB 이하, 텍스트는 2MB 이하로 올려주세요.', { reasonCode: 'PAYLOAD_TOO_LARGE' }));
+  }
+  if (err?.type === 'entity.parse.failed' || (err instanceof SyntaxError && err.status === 400)) {
+    return res.status(400).json(errorBody(req, '요청 본문 형식이 올바르지 않습니다.', { reasonCode: 'INVALID_JSON' }));
+  }
   logException('unhandled', req, err);
   res.status(500).json(errorBody(req, '서버 오류가 발생했습니다.'));
 });

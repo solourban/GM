@@ -8,6 +8,7 @@ const packageJson = JSON.parse(fs.readFileSync(PACKAGE_PATH, 'utf8'));
 const EXPECTED_DEPENDENCIES = {
   express: '^4.19.2',
   cors: '^2.8.5',
+  'pdf-parse': '^2.4.5',
 };
 
 function fail(message) {
