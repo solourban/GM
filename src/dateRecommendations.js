@@ -1,5 +1,12 @@
 const BASE = 'https://www.courtauction.go.kr';
-const { COURT_CODES, normalizeCourtName } = require('./crawler');
+const {
+  COURT_CODES,
+  normalizeCourtName,
+  warmupSession,
+  getSessionCookie,
+  isIpBlockedPayload,
+  buildFallback,
+} = require('./crawler');
 
 const HEADERS = {
   Accept: 'application/json, text/plain, */*',
@@ -17,7 +24,13 @@ function digits(value) {
 
 function compactDate(value) {
   const s = digits(value);
-  return /^\d{8}$/.test(s) ? s : '';
+  if (!/^\d{8}$/.test(s)) return '';
+  const year = Number(s.slice(0, 4));
+  const month = Number(s.slice(4, 6));
+  const day = Number(s.slice(6, 8));
+  const date = new Date(Date.UTC(year, month - 1, day));
+  if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) return '';
+  return s;
 }
 
 function todayYmd() {
@@ -83,9 +96,19 @@ async function postCourt(path, payload) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 15_000);
   try {
+    const headers = { ...HEADERS };
+    try {
+      const warm = await warmupSession();
+      if (warm?.warmed) {
+        const cookie = getSessionCookie();
+        if (cookie) headers.Cookie = cookie;
+      }
+    } catch (_) {
+      // 세션 워밍업 실패는 조회 자체를 막지 않는다.
+    }
     const res = await fetch(`${BASE}${path}`, {
       method: 'POST',
-      headers: HEADERS,
+      headers,
       body: JSON.stringify(payload),
       signal: controller.signal,
     });
@@ -93,7 +116,7 @@ async function postCourt(path, payload) {
     let json = null;
     try { json = JSON.parse(text); } catch (_) {}
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return { status: res.status, text, json };
+    return { status: res.status, text, json, blocked: isIpBlockedPayload(json) };
   } catch (e) {
     if (e.name === 'AbortError') throw new Error(`${path} timeout`);
     throw e;
@@ -340,12 +363,15 @@ function matchesUsage(item, usage) {
 }
 
 function applyFilters(items, options) {
-  const maxRate = Number(options.maxBidRate || 1);
+  const parsedRate = Number(options.maxBidRate);
+  const maxRate = Number.isFinite(parsedRate) && parsedRate > 0 ? parsedRate : 1;
+  const parsedLimit = Number(options.limit);
+  const limit = Number.isFinite(parsedLimit) && parsedLimit > 0 ? Math.min(100, Math.floor(parsedLimit)) : 20;
   return items
     .filter((x) => matchesUsage(x, options.usage))
     .filter((x) => maxRate >= 1 || !x.bidRate || x.bidRate <= maxRate)
     .sort((a, b) => b.score - a.score || b.margin - a.margin)
-    .slice(0, Number(options.limit || 20));
+    .slice(0, limit);
 }
 
 function hasReachableEmptyDateResult(debug) {
@@ -359,13 +385,26 @@ function hasReachableEmptyDateResult(debug) {
 }
 
 async function findAuctionsByDate(options = {}) {
-  const startYmd = compactDate(options.start) || todayYmd();
-  const endYmd = compactDate(options.end) || addDaysYmd(7);
+  const hasStartInput = Boolean(String(options.start || '').trim());
+  const hasEndInput = Boolean(String(options.end || '').trim());
+  const parsedStart = compactDate(options.start);
+  const parsedEnd = compactDate(options.end);
+  if (hasStartInput && !parsedStart) {
+    return { ok: false, verified: false, reasonCode: 'INVALID_DATE_RANGE', error: '시작일은 YYYY-MM-DD 또는 YYYYMMDD 형식이어야 합니다.', debug: { attempts: [] }, items: [] };
+  }
+  if (hasEndInput && !parsedEnd) {
+    return { ok: false, verified: false, reasonCode: 'INVALID_DATE_RANGE', error: '종료일은 YYYY-MM-DD 또는 YYYYMMDD 형식이어야 합니다.', debug: { attempts: [] }, items: [] };
+  }
+  const startYmd = parsedStart || todayYmd();
+  const endYmd = parsedEnd || addDaysYmd(7);
+  if (startYmd > endYmd) {
+    return { ok: false, verified: false, reasonCode: 'INVALID_DATE_RANGE', error: '시작일이 종료일보다 늦습니다. 조회 기간을 다시 확인하세요.', debug: { attempts: [] }, items: [] };
+  }
   const courtName = normalizeCourtName(options.court || '서울중앙');
   const cortOfcCd = COURT_CODES[courtName];
   const debug = { engine: 'date-recommendations-v6-empty-result-ok', courtName, cortOfcCd, startYmd, endYmd, attempts: [] };
 
-  if (!cortOfcCd) return { ok: false, verified: false, error: `지원하지 않는 법원명입니다: ${options.court}`, debug, items: [] };
+  if (!cortOfcCd) return { ok: false, verified: false, reasonCode: 'COURT_NOT_SUPPORTED', error: `지원하지 않는 법원명입니다: ${options.court}`, debug, items: [] };
 
   const modes = [
     { useUsage: false, useRate: false },
@@ -379,6 +418,25 @@ async function findAuctionsByDate(options = {}) {
       const attempt = { endpoint: '/pgj/pgjsearch/searchControllerMain.on', pageNo, mode, ok: false };
       try {
         const response = await postCourt('/pgj/pgjsearch/searchControllerMain.on', payload);
+        if (response.blocked) {
+          attempt.blocked = true;
+          debug.attempts.push(attempt);
+          const message = '대법원 경매정보 사이트가 자동 조회를 일시 차단했습니다(ipcheck=false). 잠시 후 다시 시도하거나 PDF·텍스트 분석을 이용하세요.';
+          return {
+            ok: false,
+            verified: false,
+            blocked: true,
+            reasonCode: 'IPCHECK_FALSE',
+            error: message,
+            fallback: buildFallback('IPCHECK_FALSE', message),
+            court: courtName,
+            start: formatYmd(startYmd),
+            end: formatYmd(endYmd),
+            count: 0,
+            items: [],
+            debug,
+          };
+        }
         const extracted = extractItems(response, courtName, cortOfcCd);
         attempt.ok = true;
         attempt.status = response.status;

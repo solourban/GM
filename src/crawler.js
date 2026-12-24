@@ -117,6 +117,9 @@ const SESSION_TTL_MS = 5 * 60 * 1000;
 const WARMUP_TIMEOUT_MS = 12_000;
 const BLOCK_RETRY_AFTER_SECONDS = 3600;
 const session = { cookies: new Map(), warmedAt: 0, lastError: '' };
+let inflightWarmup = null;
+const CALL_TIMEOUT_MS = 12_000;
+const SESSION_EXPIRED_HTTP_STATUSES = [401, 403];
 
 const FAILURE_MESSAGES = {
   IPCHECK_FALSE: '대법원 경매정보 사이트가 자동 조회를 일시 차단했습니다(ipcheck=false).',
@@ -175,13 +178,17 @@ function resetSession() {
   session.cookies.clear();
   session.warmedAt = 0;
   session.lastError = '';
+  inflightWarmup = null;
 }
 
 async function warmupSession({ force = false } = {}) {
   if (!force && session.warmedAt && session.cookies.size && Date.now() - session.warmedAt < SESSION_TTL_MS) {
     return { warmed: true, cached: true, cookieCount: session.cookies.size };
   }
-  const controller = new AbortController();
+  // 동시에 들어온 조회가 각자 워밍업을 때리지 않도록 진행 중인 워밍업을 공유한다.
+  if (inflightWarmup) return inflightWarmup;
+  inflightWarmup = (async () => {
+    const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), WARMUP_TIMEOUT_MS);
   try {
     const res = await fetch(WARMUP_URL, { method: 'GET', headers: WARMUP_HEADERS, signal: controller.signal });
@@ -194,12 +201,16 @@ async function warmupSession({ force = false } = {}) {
     session.warmedAt = Date.now();
     session.lastError = '';
     return { warmed: true, cached: false, status: res.status, cookieCount: session.cookies.size };
-  } catch (e) {
-    session.lastError = e.name === 'AbortError' ? '세션 초기화 시간 초과' : '세션 초기화 네트워크 오류';
-    return { warmed: false, cookieCount: session.cookies.size, error: session.lastError };
-  } finally {
-    clearTimeout(timer);
-  }
+    } catch (e) {
+      session.lastError = e.name === 'AbortError' ? '세션 초기화 시간 초과' : '세션 초기화 네트워크 오류';
+      return { warmed: false, cookieCount: session.cookies.size, error: session.lastError };
+    } finally {
+      clearTimeout(timer);
+    }
+  })().finally(() => {
+    inflightWarmup = null;
+  });
+  return inflightWarmup;
 }
 
 function isIpBlockedPayload(payload) {
@@ -210,7 +221,7 @@ function isIpBlockedPayload(payload) {
     if (data.ipcheck === true || data.ipcheck === 'true') return false;
   }
   const message = String(payload.message || payload.error || payload.msg || '');
-  return /ipcheck|ip\s*차단|접속\s*차단|과도한\s*접속|비정상적\s*접속|차단되었|차단\s*되었/.test(message.toLowerCase());
+  return /ipcheck|ip\s*차단|접속\s*차단|과도한\s*접속|비정상적\s*접속|보안정책|차단되었|차단\s*되었/.test(message.toLowerCase());
 }
 
 function buildFallback(reasonCode, errorMessage) {
@@ -283,7 +294,7 @@ function buildFailureHints(reason, { courtName, csNo, cortOfcCd }) {
 async function callApi(path, payload) {
   const url = `${BASE}${path}`;
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 12_000);
+  const timer = setTimeout(() => controller.abort(), CALL_TIMEOUT_MS);
   try {
     const headers = { ...HEADERS };
     const cookie = cookieHeader();
@@ -326,6 +337,159 @@ function markFailure(result, reasonCode, { courtName, csNo, cortOfcCd, detail = 
   return result;
 }
 
+function pickLatestGoods(goods) {
+  const list = Array.isArray(goods) ? goods.filter((item) => item && typeof item === 'object') : [];
+  if (!list.length) return null;
+  return [...list].sort((a, b) => String(a.dspslDxdyYmd || '').localeCompare(String(b.dspslDxdyYmd || '')))[list.length - 1] || list[0];
+}
+
+// 회차별 최저매각가격 필드 중 현재 유효한 가장 낮은 회차의 금액을 고른다.
+function pickLowestPrice(obj) {
+  if (!obj || typeof obj !== 'object') return 0;
+  for (const key of ['fothPbancLwsDspslPrc', 'thrdPbancLwsDspslPrc', 'scndPbancLwsDspslPrc', 'fstPbancLwsDspslPrc', 'dspslAmt']) {
+    const n = Number(obj[key]);
+    if (Number.isFinite(n) && n > 0) return n;
+  }
+  return 0;
+}
+
+function joinCourtObjectAddress(obj) {
+  if (!obj || typeof obj !== 'object') return '';
+  if (obj.userSt) return String(obj.userSt).trim();
+  return [obj.adongSdNm, obj.adongSggNm, obj.adongEmdNm, obj.adongRiNm, obj.rprsLtnoAddr, obj.bldNm]
+    .filter(Boolean)
+    .join(' ')
+    .trim();
+}
+
+function pushScheduleRow(result, item) {
+  if (!item || typeof item !== 'object') return;
+  const row = [
+    formatYmd(item.dxdyYmd),
+    item.dxdyHm ? `${String(item.dxdyHm).substring(0, 2)}:${String(item.dxdyHm).substring(2)}` : '',
+    item.dxdyPlcNm || '',
+    getDxdyKndName(item.auctnDxdyKndCd),
+    getDxdyRsltName(item.auctnDxdyRsltCd),
+    formatMoney(item.fstPbancLwsDspslPrc || item.lwsDspslPrc),
+  ];
+  const key = row.join('|');
+  if (result._scheduleKeys.has(key)) return;
+  result._scheduleKeys.add(key);
+  result.schedule.push(row);
+}
+
+async function populateCase(result, { courtName, cortOfcCd, csNo }) {
+  result.basic = {};
+  result.rights = [];
+  result.tenants = [];
+  result.schedule = [];
+  result.interested = [];
+  result.objects = [];
+  result.rawApis = {};
+  result._scheduleKeys = new Set();
+  delete result._internalCsNo;
+
+  result.debug.steps.push(`[1/3] 사건내역 조회: ${courtName} ${csNo}`);
+  const searchData = await callApi('/pgj/pgj15A/selectAuctnCsSrchRslt.on', { dma_srchCsDtlInf: { cortOfcCd, csNo } });
+  result.rawApis.search = searchData;
+
+  const searchStatus = Number(searchData?.status);
+  if (!searchData || typeof searchData !== 'object' || searchStatus !== 200 || !searchData.data || typeof searchData.data !== 'object') {
+    markFailure(result, 'CASE_NOT_FOUND_OR_EMPTY', { courtName, csNo, cortOfcCd });
+    if (searchData?.message) result.diagnosis.upstreamMessage = String(searchData.message).slice(0, 120);
+    result.debug.steps.push(`사건내역 없음: status=${searchData?.status ?? '-'}, message=${searchData?.message || '-'}`);
+    return;
+  }
+
+  const d = searchData.data;
+  const bas = d.dma_csBasInf && typeof d.dma_csBasInf === 'object' ? d.dma_csBasInf : null;
+  if (bas) {
+    result.basic = {
+      '사건번호': bas.userCsNo || bas.csNo || csNo,
+      '사건명': bas.csNm || '',
+      '법원': [bas.cortOfcNm, bas.cortSptNm && bas.cortSptNm !== bas.cortOfcNm ? bas.cortSptNm : ''].filter(Boolean).join(' ') || courtName,
+      '담당계': bas.cortAuctnJdbnNm || '',
+      '접수일자': formatYmd(bas.csRcptYmd),
+      '경매개시일': formatYmd(bas.csCmdcYmd),
+      '청구금액': formatMoney(bas.clmAmt),
+      '종국결과': bas.ultmtDvsCd === '000' ? '미종국' : (bas.ultmtDvsCd || ''),
+      '담당계전화': bas.jdbnTelno || '',
+      '집행관실전화': bas.execrCsTelno || '',
+    };
+    if (bas.csProgStatCd === '0002100001') result.basic['진행상태'] = '진행 중';
+    result._internalCsNo = bas.csNo || '';
+  }
+
+  const goodsList = Array.isArray(d.dlt_dspslGdsDspslObjctLst)
+    ? d.dlt_dspslGdsDspslObjctLst.filter((item) => item && typeof item === 'object')
+    : [];
+  const objectsList = Array.isArray(d.dlt_rletCsDspslObjctLst)
+    ? d.dlt_rletCsDspslObjctLst.filter((item) => item && typeof item === 'object')
+    : [];
+  const latestGoods = pickLatestGoods(goodsList);
+  const primaryObj = objectsList[0] || latestGoods;
+
+  if (primaryObj) {
+    const appraisal = Number(latestGoods?.aeeEvlAmt || primaryObj.aeeEvlAmt);
+    const minPrice = pickLowestPrice(latestGoods) || pickLowestPrice(primaryObj);
+    result.basic['물건종별'] = getUsageName(primaryObj.lclDspslGdsLstUsgCd, primaryObj.mclDspslGdsLstUsgCd);
+    result.basic['소재지'] = joinCourtObjectAddress(primaryObj);
+    result.basic['감정평가액'] = formatMoney(appraisal);
+    result.basic['최저매각가격'] = formatMoney(minPrice);
+    result.basic['매각기일'] = formatYmd(latestGoods?.dspslDxdyYmd || primaryObj.dspslDxdyYmd);
+    result.basic['입찰보증금률'] = (latestGoods?.prchDposRate || primaryObj.prchDposRate) ? `${latestGoods?.prchDposRate || primaryObj.prchDposRate}%` : '';
+    const dnum = Number(latestGoods?.dspslDxdyDnum || primaryObj.dspslDxdyDnum || 1);
+    result.basic['유찰횟수'] = `${Math.max(0, (Number.isFinite(dnum) ? dnum : 1) - 1)}회`;
+    result.objects = goodsList.length ? goodsList : objectsList;
+  } else {
+    result.debug.steps.push('물건목록 없음: 사건은 있으나 물건 데이터가 비어 있음');
+  }
+
+  const deadlines = Array.isArray(d.dlt_dstrtDemnLstprdDts) ? d.dlt_dstrtDemnLstprdDts : [];
+  if (deadlines.length && deadlines[0]) {
+    const deadline = deadlines[0].userLstprdYmd || deadlines[0].dstrtDemnLstprdYmd;
+    if (deadline) result.basic['배당요구종기'] = formatYmd(deadline);
+  }
+
+  if (Array.isArray(d.dlt_rletCsIntrpsLst)) {
+    result.interested = d.dlt_rletCsIntrpsLst
+      .filter((p) => p && typeof p === 'object')
+      .map((p) => ({ type: p.auctnIntrpsDvsNm || '', name: p.intrpsNm || '', seq: p.intrpsSeq }));
+    result.tenants = result.interested
+      .filter((p) => String(p.type).includes('임차'))
+      .map((p) => ({ '임차인': p.name }));
+  }
+
+  // 사건내역 응답에 포함된 기일내역을 먼저 반영해 별도 기일 API 실패 시에도 일정이 비지 않게 한다.
+  if (Array.isArray(d.dlt_rletCsGdsDtsDxdyInf)) {
+    d.dlt_rletCsGdsDtsDxdyInf.forEach((item) => pushScheduleRow(result, item));
+  }
+
+  result.debug.steps.push(`[2/3] 기일내역 조회`);
+  try {
+    const dxdyData = await callApi('/pgj/pgj15A/selectCsDtlDxdyDts.on', { dma_srchDlvrOfdocDts: { cortOfcCd, csNo: result._internalCsNo || csNo, srchFlag: 'F' } });
+    result.rawApis.schedule = dxdyData;
+    if (dxdyData?.data && typeof dxdyData.data === 'object') {
+      const lists = [dxdyData.data.dlt_rletCsGdsDtsDxdyInf, dxdyData.data.dlt_csDtlDxdyDts, dxdyData.data.dlt_dxdyInf].filter(Array.isArray);
+      for (const lst of lists) lst.forEach((item) => pushScheduleRow(result, item));
+    }
+  } catch (e) {
+    if (e.code === 'IPCHECK_FALSE') throw e;
+    result.debug.steps.push(`기일내역 조회 실패: ${e.message} (무시하고 계속)`);
+  }
+
+  result.debug.steps.push(`[3/3] 문건/송달내역 조회`);
+  try {
+    const delvData = await callApi('/pgj/pgj15A/selectDlvrOfdocDtsDtl.on', { dma_srchDlvrOfdocDts: { cortOfcCd, csNo: result._internalCsNo || csNo, srchFlag: 'F' } });
+    result.rawApis.delivery = delvData;
+  } catch (e) {
+    if (e.code === 'IPCHECK_FALSE') throw e;
+    result.debug.steps.push(`송달내역 조회 실패: ${e.message} (무시)`);
+  }
+
+  result.debug.steps.push(`✓ 완료`);
+}
+
 async function fetchCase(saYear, saSer, jiwonNm) {
   if (saYear && typeof saYear === 'object') {
     const payload = saYear;
@@ -334,6 +498,7 @@ async function fetchCase(saYear, saSer, jiwonNm) {
     jiwonNm = payload.jiwonNm;
   }
 
+  const startedAt = Date.now();
   const courtName = normalizeCourtName(jiwonNm);
   const cortOfcCd = COURT_CODES[courtName];
   const csNo = `${saYear}타경${saSer}`;
@@ -343,6 +508,7 @@ async function fetchCase(saYear, saSer, jiwonNm) {
     markFailure(result, 'COURT_NOT_SUPPORTED', { courtName, csNo, cortOfcCd });
     result.error = `지원하지 않는 법원명입니다: ${jiwonNm}`;
     result.debug.steps.push(`법원 코드 없음: ${jiwonNm}`);
+    result.elapsed = `${Date.now() - startedAt}ms`;
     return result;
   }
 
@@ -352,86 +518,17 @@ async function fetchCase(saYear, saSer, jiwonNm) {
       ? `세션 워밍업 완료 (쿠키 ${warm.cookieCount || 0}개${warm.cached ? ', 캐시' : ''})`
       : `세션 워밍업 실패: ${warm.error || '알 수 없음'} (조회 계속 시도)`);
 
-    result.debug.steps.push(`[1/3] 사건내역 조회: ${courtName} ${csNo}`);
-    const searchData = await callApi('/pgj/pgj15A/selectAuctnCsSrchRslt.on', { dma_srchCsDtlInf: { cortOfcCd, csNo } });
-    result.rawApis.search = searchData;
-
-    if (searchData.status !== 200 || !searchData.data) {
-      markFailure(result, 'CASE_NOT_FOUND_OR_EMPTY', { courtName, csNo, cortOfcCd });
-      if (searchData.message) result.diagnosis.upstreamMessage = String(searchData.message).slice(0, 120);
-      result.debug.steps.push(`사건내역 없음: status=${searchData.status}, message=${searchData.message || '-'}`);
-      return result;
-    }
-
-    const d = searchData.data;
-    if (d.dma_csBasInf) {
-      const b = d.dma_csBasInf;
-      result.basic = {
-        '사건번호': b.userCsNo,
-        '사건명': b.csNm,
-        '법원': b.cortOfcNm,
-        '담당계': b.cortAuctnJdbnNm,
-        '접수일자': formatYmd(b.csRcptYmd),
-        '경매개시일': formatYmd(b.csCmdcYmd),
-        '청구금액': formatMoney(b.clmAmt),
-        '종국결과': b.ultmtDvsCd === '000' ? '미종국' : (b.ultmtDvsCd || ''),
-        '담당계전화': b.jdbnTelno,
-        '집행관실전화': b.execrCsTelno,
-      };
-      result._internalCsNo = b.csNo;
-    }
-
-    if (Array.isArray(d.dlt_dspslGdsDspslObjctLst) && d.dlt_dspslGdsDspslObjctLst.length) {
-      const obj = d.dlt_dspslGdsDspslObjctLst[0];
-      result.basic['물건종별'] = getUsageName(obj.lclDspslGdsLstUsgCd, obj.mclDspslGdsLstUsgCd);
-      result.basic['소재지'] = obj.userSt || '';
-      result.basic['감정평가액'] = formatMoney(obj.aeeEvlAmt);
-      result.basic['최저매각가격'] = formatMoney(obj.fstPbancLwsDspslPrc);
-      result.basic['매각기일'] = formatYmd(obj.dspslDxdyYmd);
-      result.basic['입찰보증금률'] = obj.prchDposRate ? `${obj.prchDposRate}%` : '';
-      result.basic['유찰횟수'] = `${Math.max(0, (obj.dspslDxdyDnum || 1) - 1)}회`;
-      result.objects = d.dlt_dspslGdsDspslObjctLst;
-    } else {
-      result.debug.steps.push('물건목록 없음: 사건은 있으나 물건 데이터가 비어 있음');
-    }
-
-    if (Array.isArray(d.dlt_dstrtDemnLstprdDts) && d.dlt_dstrtDemnLstprdDts.length) {
-      const dt = d.dlt_dstrtDemnLstprdDts[0];
-      if (dt.dstrtDemnLstprdYmd) result.basic['배당요구종기'] = formatYmd(dt.dstrtDemnLstprdYmd);
-    }
-
-    if (Array.isArray(d.dlt_rletCsIntrpsLst)) {
-      result.interested = d.dlt_rletCsIntrpsLst.map((p) => ({ type: p.auctnIntrpsDvsNm, name: p.intrpsNm, seq: p.intrpsSeq }));
-      result.tenants = result.interested.filter((p) => p.type === '임차인').map((p) => ({ '임차인': p.name }));
-    }
-
-    result.debug.steps.push(`[2/3] 기일내역 조회`);
     try {
-      const dxdyData = await callApi('/pgj/pgj15A/selectCsDtlDxdyDts.on', { dma_srchDlvrOfdocDts: { cortOfcCd, csNo: result._internalCsNo || csNo, srchFlag: 'F' } });
-      result.rawApis.schedule = dxdyData;
-      if (dxdyData.data) {
-        const lists = [dxdyData.data.dlt_rletCsGdsDtsDxdyInf, dxdyData.data.dlt_csDtlDxdyDts, dxdyData.data.dlt_dxdyInf].filter(Array.isArray);
-        for (const lst of lists) {
-          lst.forEach((item) => {
-            result.schedule.push([formatYmd(item.dxdyYmd), item.dxdyHm ? `${item.dxdyHm.substring(0, 2)}:${item.dxdyHm.substring(2)}` : '', item.dxdyPlcNm || '', getDxdyKndName(item.auctnDxdyKndCd), getDxdyRsltName(item.auctnDxdyRsltCd), formatMoney(item.fstPbancLwsDspslPrc || item.lwsDspslPrc)]);
-          });
-        }
-      }
+      await populateCase(result, { courtName, cortOfcCd, csNo });
     } catch (e) {
-      if (e.code === 'IPCHECK_FALSE') throw e;
-      result.debug.steps.push(`기일내역 조회 실패: ${e.message} (무시하고 계속)`);
+      const expired = e.code === 'UPSTREAM_HTTP_ERROR' && SESSION_EXPIRED_HTTP_STATUSES.includes(Number(e.httpStatus));
+      if (!expired) throw e;
+      // 세션 쿠키가 만료돼 401/403이 오면 세션을 강제로 재발급하고 한 번만 다시 시도한다.
+      result.debug.steps.push(`세션 만료 의심(HTTP ${e.httpStatus}): 세션 재발급 후 1회 재시도`);
+      const rewarm = await warmupSession({ force: true });
+      result.debug.steps.push(rewarm.warmed ? '세션 재발급 완료' : `세션 재발급 실패: ${rewarm.error || '알 수 없음'}`);
+      await populateCase(result, { courtName, cortOfcCd, csNo });
     }
-
-    result.debug.steps.push(`[3/3] 문건/송달내역 조회`);
-    try {
-      const delvData = await callApi('/pgj/pgj15A/selectDlvrOfdocDtsDtl.on', { dma_srchDlvrOfdocDts: { cortOfcCd, csNo: result._internalCsNo || csNo, srchFlag: 'F' } });
-      result.rawApis.delivery = delvData;
-    } catch (e) {
-      if (e.code === 'IPCHECK_FALSE') throw e;
-      result.debug.steps.push(`송달내역 조회 실패: ${e.message} (무시)`);
-    }
-
-    result.debug.steps.push(`✓ 완료`);
   } catch (e) {
     const reasonCode = e.code || 'API_EXCEPTION';
     markFailure(result, reasonCode, { courtName, csNo, cortOfcCd });
@@ -443,6 +540,8 @@ async function fetchCase(saYear, saSer, jiwonNm) {
     }
     console.error('[crawler] error:', reasonCode, e.message);
   }
+  delete result._scheduleKeys;
+  result.elapsed = `${Date.now() - startedAt}ms`;
   return result;
 }
 
@@ -490,4 +589,5 @@ module.exports = {
   isIpBlockedPayload,
   buildFallback,
   WARMUP_URL,
+  getSessionCookie: cookieHeader,
 };

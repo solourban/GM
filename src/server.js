@@ -5,6 +5,10 @@ const cors = require('cors');
 const packageJson = require('../package.json');
 
 const app = express();
+app.disable('x-powered-by');
+// Railway가 TLS를 종료하는 단일 리버스 프록시 홉 뒤에서 동작한다.
+// 조작 가능한 X-Forwarded-For 왼쪽 값이 아니라 프록시가 덧붙인 실제 클라이언트 주소를 신뢰한다.
+app.set('trust proxy', 1);
 const PORT = process.env.PORT || 3000;
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
 const SERVICE_NAME = packageJson.name || 'auction-analyzer';
@@ -26,6 +30,12 @@ if (allowedOrigins.length) {
 
 function createRequestId() {
   return `req_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function safeRequestId(value) {
+  const candidate = Array.isArray(value) ? value[0] : value;
+  const normalized = String(candidate || '').trim();
+  return /^[A-Za-z0-9._:-]{1,100}$/.test(normalized) ? normalized : createRequestId();
 }
 
 function errorBody(req, message, extra = {}) {
@@ -62,7 +72,7 @@ function sanitizeFetchCaseResult(result) {
 
 app.use(express.json({ limit: '2mb' }));
 app.use((req, res, next) => {
-  req.requestId = req.headers['x-request-id'] || createRequestId();
+  req.requestId = safeRequestId(req.headers['x-request-id']);
   res.setHeader('X-Request-Id', req.requestId);
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'DENY');
@@ -139,9 +149,7 @@ const DATE_RATE_LIMIT_MAX = Number(process.env.DATE_RATE_LIMIT_MAX || 90);
 const apiHits = new Map();
 
 function clientIp(req) {
-  const forwarded = req.headers['x-forwarded-for'];
-  if (typeof forwarded === 'string' && forwarded.trim()) return forwarded.split(',')[0].trim();
-  return req.socket.remoteAddress || 'unknown';
+  return req.ip || req.socket.remoteAddress || 'unknown';
 }
 
 function rateLimitMax(req) {
@@ -157,7 +165,8 @@ function rateLimit(req, res, next) {
   const bucket = apiHits.get(ip) || [];
   const recent = bucket.filter((ts) => now - ts < RATE_LIMIT_WINDOW_MS);
   recent.push(now);
-  apiHits.set(ip, recent);
+  // 비정상 트래픽으로 IP 버킷이 무한히 커지지 않도록 상한을 둔다.
+  if (apiHits.size < 10_000 || apiHits.has(ip)) apiHits.set(ip, recent);
 
   if (recent.length > rateLimitMax(req)) {
     return res.status(429).json(errorBody(req, '요청이 너무 많습니다. 잠시 후 다시 시도해주세요.'));
@@ -174,7 +183,7 @@ setInterval(() => {
   }
 }, RATE_LIMIT_WINDOW_MS).unref?.();
 
-app.get('/api/health', (req, res) => {
+function healthHandler(req, res) {
   res.json({
     ok: true,
     service: SERVICE_NAME,
@@ -184,7 +193,10 @@ app.get('/api/health', (req, res) => {
     timestamp: new Date().toISOString(),
     requestId: req.requestId,
   });
-});
+}
+
+app.get('/api/health', healthHandler);
+app.get('/health', healthHandler);
 
 app.use('/api', rateLimit);
 
@@ -409,12 +421,29 @@ app.get('/api/location/geocode', async (req, res) => {
     url.searchParams.set('query', input.value);
     url.searchParams.set('size', '5');
 
-    const apiRes = await fetch(url.toString(), {
-      headers: {
-        Authorization: `KakaoAK ${keys.kakaoRestKey}`,
-        Accept: 'application/json',
-      },
-    });
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10_000);
+    let apiRes;
+    let requestFailed = false;
+    try {
+      apiRes = await fetch(url.toString(), {
+        signal: controller.signal,
+        headers: {
+          Authorization: `KakaoAK ${keys.kakaoRestKey}`,
+          Accept: 'application/json',
+        },
+      });
+    } catch (error) {
+      if (error?.name === 'AbortError') {
+        return res.status(504).json(errorBody(req, '카카오 주소검색 API 응답 시간이 초과되었습니다. 잠시 후 다시 시도해주세요.'));
+      }
+      requestFailed = true;
+    } finally {
+      clearTimeout(timer);
+    }
+    if (requestFailed || !apiRes) {
+      return res.status(502).json(errorBody(req, '카카오 주소검색 API에 연결하지 못했습니다. 잠시 후 다시 시도해주세요.'));
+    }
     const data = await apiRes.json().catch(() => null);
 
     if (!apiRes.ok) {
@@ -462,15 +491,21 @@ function publicDateRecommendationResult(result) {
 
 async function handleDateRecommendations(req, res, scope = 'recommendations/by-date') {
   try {
+    const usage = ['all', '20104', '20100'].includes(String(req.query.usage || '')) ? String(req.query.usage) : 'all';
     const result = await findAuctionsByDate({
       court: req.query.court || '서울중앙',
       start: req.query.start || '',
       end: req.query.end || '',
-      usage: req.query.usage || 'all',
+      usage,
       maxBidRate: req.query.maxBidRate || 1,
       limit: req.query.limit || 20,
     });
-    const status = result.ok ? 200 : 502;
+    let status = 200;
+    if (!result.ok) {
+      if (result.blocked) status = 503;
+      else if (['COURT_NOT_SUPPORTED', 'INVALID_DATE_RANGE'].includes(result.reasonCode)) status = 400;
+      else status = 502;
+    }
     return res.status(status).json({ ...publicDateRecommendationResult(result), requestId: req.requestId });
   } catch (e) {
     logException(scope, req, e);
@@ -1008,19 +1043,36 @@ app.get('/api/onbid/detail', async (req, res) => {
   }
 });
 
+function isPlainObject(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+}
+
 function validateFetchLookupInput(body = {}) {
-  const jiwonNm = String(body.jiwonNm || '').trim();
-  const saYear = String(body.saYear || '').trim();
-  const saSer = String(body.saSer || '').trim();
+  if (!isPlainObject(body)) return { error: '사건 조회 요청 형식이 올바르지 않습니다.' };
+  const jiwonNm = typeof body.jiwonNm === 'string' ? body.jiwonNm.trim() : '';
+  const saYear = ['string', 'number'].includes(typeof body.saYear) ? String(body.saYear).trim() : '';
+  const saSer = ['string', 'number'].includes(typeof body.saSer) ? String(body.saSer).trim() : '';
 
   if (!jiwonNm || !saYear || !saSer) {
     return { error: '법원, 연도, 사건번호를 모두 입력하세요.' };
   }
+  if (jiwonNm.length > 60) {
+    return { error: '법원명을 올바르게 입력하세요.' };
+  }
+  const currentYear = new Date().getFullYear();
   if (!/^\d{4}$/.test(saYear)) {
     return { error: '사건연도는 4자리 숫자로 입력하세요.' };
   }
+  if (Number(saYear) < 1900 || Number(saYear) > currentYear + 1) {
+    return { error: '사건연도 범위를 확인해주세요.' };
+  }
   if (!/^\d+$/.test(saSer)) {
     return { error: '사건번호는 숫자만 입력하세요.' };
+  }
+  if (saSer.length > 10 || Number(saSer) < 1) {
+    return { error: '사건번호는 1~10자리 숫자로 입력하세요.' };
   }
 
   const court = courtSupport(jiwonNm);
@@ -1045,7 +1097,7 @@ function fetchFailureStatus(result) {
 }
 
 function documentFallback(reasonCode, message) {
-  const textOnly = ['PDF_NO_TEXT', 'PDF_PASSWORD', 'PDF_INVALID', 'PDF_EXTRACT_FAILED', 'PDF_EXTRACT_TIMEOUT', 'PDF_TOO_LARGE', 'TEXT_EMPTY', 'TEXT_TOO_SHORT'].includes(reasonCode);
+  const textOnly = ['PDF_NO_TEXT', 'PDF_PASSWORD', 'PDF_INVALID', 'PDF_EXTRACT_FAILED', 'PDF_EXTRACT_TIMEOUT', 'PDF_TOO_LARGE', 'PDF_UNSUPPORTED_TYPE', 'TEXT_EMPTY', 'TEXT_TOO_SHORT'].includes(reasonCode);
   return {
     recommended: true,
     mode: textOnly ? 'text' : 'pdf_or_text',
@@ -1098,9 +1150,23 @@ app.post('/api/fetch', async (req, res) => {
   }
 });
 
+function validateAnalyzeInput(body) {
+  if (!isPlainObject(body)) return { error: '분석 요청 형식이 올바르지 않습니다.' };
+  if ('raw' in body && !isPlainObject(body.raw)) return { error: '조회 원자료 형식이 올바르지 않습니다.' };
+  if ('manual' in body && !isPlainObject(body.manual)) return { error: '직접 입력 자료 형식이 올바르지 않습니다.' };
+  if ('region' in body && (typeof body.region !== 'string' || body.region.length > 40)) {
+    return { error: '지역 구분 형식이 올바르지 않습니다.' };
+  }
+  if (body.raw && 'rights' in body.raw && !Array.isArray(body.raw.rights)) return { error: '권리 목록 형식이 올바르지 않습니다.' };
+  if (body.raw && 'tenants' in body.raw && !Array.isArray(body.raw.tenants)) return { error: '임차인 목록 형식이 올바르지 않습니다.' };
+  return { value: body };
+}
+
 app.post('/api/analyze', (req, res) => {
   try {
-    const result = analyzeCase(req.body || {});
+    const input = validateAnalyzeInput(req.body || {});
+    if (input.error) return res.status(400).json(errorBody(req, input.error, { reasonCode: 'INVALID_ANALYZE_INPUT' }));
+    const result = analyzeCase(input.value);
     res.json({ ok: true, result, report: result, requestId: req.requestId });
   } catch (e) {
     logException('analyze', req, e);
@@ -1150,8 +1216,12 @@ function textDocumentPayload(text, { filename, source }, req) {
 app.post('/api/analyze/pdf', rawPdfBody, async (req, res) => {
   const filename = sanitizeUploadFilename(req);
   try {
+    const contentType = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+    const acceptedType = ['application/pdf', 'application/octet-stream'].includes(contentType);
     if (!Buffer.isBuffer(req.body) || !req.body.length) {
-      const message = 'PDF 파일 본문이 비어 있습니다. PDF 형식의 파일을 올려주세요.';
+      const message = acceptedType
+        ? 'PDF 파일 본문이 비어 있습니다. PDF 형식의 파일을 올려주세요.'
+        : 'PDF 형식(application/pdf)의 파일 본문을 읽지 못했습니다. PDF 파일을 다시 선택해주세요.';
       return res.status(400).json(errorBody(req, message, { reasonCode: 'PDF_EMPTY', fallback: documentFallback('PDF_EMPTY', message) }));
     }
     const extracted = await extractPdfText(req.body);
@@ -1207,7 +1277,12 @@ app.use((req, res) => {
 app.use((err, req, res, next) => {
   if (err?.type === 'entity.too.large' || err?.status === 413) {
     logException('unhandled:too_large', req, err);
-    return res.status(413).json(errorBody(req, '업로드 가능한 크기를 초과했습니다. PDF는 20MB 이하, 텍스트는 2MB 이하로 올려주세요.', { reasonCode: 'PAYLOAD_TOO_LARGE' }));
+    const message = '업로드 가능한 크기를 초과했습니다. PDF는 20MB 이하, 텍스트는 2MB 이하로 올려주세요.';
+    const isPdfRoute = String(req.path || '').startsWith('/api/analyze/pdf');
+    return res.status(413).json(errorBody(req, message, {
+      reasonCode: isPdfRoute ? 'PDF_TOO_LARGE' : 'PAYLOAD_TOO_LARGE',
+      ...(isPdfRoute ? { fallback: documentFallback('PDF_TOO_LARGE', message) } : {}),
+    }));
   }
   if (err?.type === 'entity.parse.failed' || (err instanceof SyntaxError && err.status === 400)) {
     return res.status(400).json(errorBody(req, '요청 본문 형식이 올바르지 않습니다.', { reasonCode: 'INVALID_JSON' }));
