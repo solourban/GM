@@ -686,6 +686,17 @@
     return hasManualInput();
   }
 
+  // 입력 중에는 전체 카드를 다시 그리지 않고 실행 버튼 활성 상태만 맞춘다.
+  function syncAnalyzeButtonState() {
+    const btn = document.querySelector('#step2InputCard [data-action="analyze"]');
+    if (!btn || state.analyzing) return;
+    const ready = canAnalyze();
+    if (btn.disabled === !ready) return;
+    btn.disabled = !ready;
+    const hint = btn.closest('.v2-step2-actions')?.querySelector('.v2-note');
+    if (hint) hint.textContent = ready ? '' : '최선순위·임차인·특수권리 중 하나 이상 입력하면 실행할 수 있습니다.';
+  }
+
   const REGION_OPTIONS = [
     ['other', '그 밖의 지역'],
     ['seoul', '서울특별시'],
@@ -779,7 +790,14 @@
     } finally {
       state.analyzing = false;
       renderResults({ keepScroll:true });
-      $('analysisCard')?.scrollIntoView({ behavior:'smooth', block:'start' });
+      // 분석 결과 카드는 리스크 단계에 속하므로, 단계 전환 없이 카드만 추가하면 숨겨진 채로 남는다.
+      if (state.report || state.analyzeError) {
+        if (typeof window.__auctionWorkflowShell?.moveTo === 'function') {
+          window.__auctionWorkflowShell.moveTo('risk');
+        } else {
+          $('analysisCard')?.scrollIntoView({ behavior:'smooth', block:'start' });
+        }
+      }
     }
   }
 
@@ -916,6 +934,7 @@
       const inputEl = event.target.closest('[data-manual-path]');
       if (!inputEl) return;
       setManual(inputEl.dataset.manualPath, inputEl.value);
+      syncAnalyzeButtonState();
     });
     root.addEventListener('change', (event) => {
       const regionEl = event.target.closest('[data-region-select]');
@@ -927,7 +946,9 @@
       const inputEl = event.target.closest('[data-manual-path]');
       if (!inputEl) return;
       setManual(inputEl.dataset.manualPath, inputEl.value);
-      renderResults({ keepScroll:true });
+      // blur(change) 시점에 전체 카드를 다시 그리면 이어지는 버튼 클릭이 사라진다.
+      // 입력값은 이미 input 핸들러에서 상태에 반영되므로 여기서는 버튼 상태만 맞춘다.
+      syncAnalyzeButtonState();
     });
   }
 

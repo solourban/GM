@@ -17,6 +17,7 @@ const SMALL_TENANT_REGION_LABELS = {
 const SMALL_TENANT_REGION_ALIASES = {
   seoul: 'seoul',
   '서울': 'seoul',
+  '서울시': 'seoul',
   '서울특별시': 'seoul',
   overcrowded: 'overcrowded',
   overcrowded_area: 'overcrowded',
@@ -25,11 +26,23 @@ const SMALL_TENANT_REGION_ALIASES = {
   metro: 'metro',
   metropolitan: 'metro',
   '광역시': 'metro',
+  '기타지역': 'other',
   other: 'other',
   etc: 'other',
   '기타': 'other',
   '그밖의지역': 'other',
 };
+
+// 주택임대차보호법 시행령 별표의 지역 구분을 문자열만으로 받았을 때를 위한 보조 매칭.
+// 시행령이 직접 나열한 세종·용인·화성·김포와 수도권정비계획법상 과밀억제권역 핵심 도시를 묶는다.
+const OVERCROWDED_REGION_KEYWORDS = [
+  '과밀억제권역', '과밀',
+  '세종', '용인', '화성', '김포',
+  '수원', '성남', '고양', '부천', '안양', '과천', '의왕', '군포', '시흥', '하남', '광명', '구리',
+];
+const METRO_REGION_KEYWORDS = [
+  '광역시', '부산', '대구', '인천', '대전', '울산', '광주', '안산', '파주', '이천', '평택',
+];
 
 // 주택임대차보호법 시행령 제10조·제11조 소액임차인 최우선변제 기준표 개정 연혁.
 // 부칙에 따라 임차주택에 대한 담보물권(근저당 등) 취득 시점의 시행령을 적용한다.
@@ -226,7 +239,13 @@ const CHOI_U_SEON = SMALL_TENANT_SCHEDULE[SMALL_TENANT_SCHEDULE.length - 1].tier
 
 function normalizeRegionKey(region) {
   const key = String(region || '').trim().toLowerCase().replace(/\s+/g, '');
-  return SMALL_TENANT_REGION_ALIASES[key] || (SMALL_TENANT_REGION_KEYS.includes(key) ? key : 'other');
+  if (!key) return 'other';
+  if (SMALL_TENANT_REGION_ALIASES[key]) return SMALL_TENANT_REGION_ALIASES[key];
+  if (SMALL_TENANT_REGION_KEYS.includes(key)) return key;
+  if (key.includes('서울')) return 'seoul';
+  if (OVERCROWDED_REGION_KEYWORDS.some((keyword) => key.includes(keyword))) return 'overcrowded';
+  if (METRO_REGION_KEYWORDS.some((keyword) => key.includes(keyword))) return 'metro';
+  return 'other';
 }
 
 function formatIsoDateKorean(iso) {
@@ -250,6 +269,8 @@ function resolveSmallTenantCriteria({ date = '', region = 'other' } = {}) {
       basisDate,
       basisSource: 'malso',
       beforeFirstEffective: true,
+      tier: '',
+      tierLabel: SMALL_TENANT_REGION_LABELS[regionKey],
       effectiveFrom: '',
       amendedAt: '',
       decree: '',
@@ -307,6 +328,7 @@ function resolveSmallTenantCriteria({ date = '', region = 'other' } = {}) {
 function parseMoney(s) {
   if (!s) return 0;
   const text = String(s).replace(/\s+/g, '').trim();
+  if (/^-/.test(text)) return 0;
 
   if (/[억만천]/.test(text)) {
     let total = 0;
@@ -340,6 +362,12 @@ function normalizeDate(s) {
     return `${y}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
   }
 
+  const korean = text.match(/(\d{4})년(\d{1,2})월(\d{1,2})일?/);
+  if (korean) {
+    const [, y, mo, d] = korean;
+    return `${y}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+  }
+
   return text;
 }
 
@@ -369,14 +397,15 @@ function formatMoney(n) {
 }
 
 function normalizeRights(raw = []) {
-  return raw
+  return safeArray(raw)
+    .filter((r) => r && typeof r === 'object')
     .map((r) => {
       const date = normalizeDate(r['접수일자'] || r['접수일'] || r['접수'] || r.date || '');
       return {
         date,
         dateValid: !date || isValidDateString(date),
-        type: (r['권리종류'] || r['등기'] || r.type || '').trim(),
-        holder: (r['권리자'] || r['등기명의인'] || r.holder || '').trim(),
+        type: cleanText(r['권리종류'] || r['등기'] || r.type || r['권리'] || ''),
+        holder: cleanText(r['권리자'] || r['등기명의인'] || r.holder || ''),
         amount: parseMoney(r['채권금액'] || r['채권최고액'] || r['금액'] || r.amount || ''),
         _userMalso: Boolean(r._userMalso),
       };
@@ -385,12 +414,13 @@ function normalizeRights(raw = []) {
 }
 
 function normalizeTenants(raw = []) {
-  return raw
+  return safeArray(raw)
+    .filter((t) => t && typeof t === 'object')
     .map((t) => {
       const moveIn = normalizeDate(t['전입신고일자'] || t['전입일'] || t['전입'] || t.moveIn || '');
       const fixed = normalizeDate(t['확정일자'] || t.fixed || '');
       return {
-        name: (t['임차인'] || t['성명'] || t.name || '').trim(),
+        name: cleanText(t['임차인'] || t['성명'] || t.name || ''),
         moveIn,
         moveInValid: !moveIn || isValidDateString(moveIn),
         fixed,
@@ -497,8 +527,10 @@ function analyzeRights(rights, malso) {
       out.reason = '말소기준권리를 확정할 수 없습니다.';
     } else if (r._userMalso || r === malso) {
       out.status = '소멸';
-      out.reason = '사용자가 입력한 말소기준권리입니다.';
       out.isMalso = true;
+      out.reason = r._userMalso
+        ? '사용자가 입력한 말소기준권리입니다.'
+        : '등기부에서 자동으로 찾은 최선순위 말소기준권리입니다.';
     } else {
       const cmp = compareDate(r.date, malso.date);
       if (cmp === null) {
@@ -553,21 +585,27 @@ function analyzeTenants(tenants, malso) {
 }
 
 function simulateBaedang(bidPrice, rights, tenants, region, criteria) {
-  const safeBid = Math.max(0, Number(bidPrice || 0));
+  const rawBid = Number(bidPrice);
+  const safeBid = Number.isFinite(rawBid) ? Math.max(0, rawBid) : 0;
   let remain = safeBid;
   const allocations = [];
+  // 같은 임차인·권리 객체로 재계산할 때 이전 배당 누적이 남지 않도록 초기화한다.
+  safeArray(rights).forEach((r) => { r._baedang = 0; });
+  safeArray(tenants).forEach((t) => { t._choi = 0; t._baedang = 0; });
 
   const cost = Math.round(safeBid * 0.03);
   allocations.push({ order: 1, label: '경매집행비용(임의 추정 3%)', amount: cost });
   remain = Math.max(0, remain - cost);
 
   const resolved = criteria || resolveSmallTenantCriteria({ date: '', region });
-  const limit = Number(resolved.depositLimit || 0);
-  const maxAmt = Number(resolved.priorityLimit || 0);
+  const limit = Number.isFinite(Number(resolved.depositLimit)) ? Math.max(0, Number(resolved.depositLimit)) : 0;
+  const maxAmt = Number.isFinite(Number(resolved.priorityLimit)) ? Math.max(0, Number(resolved.priorityLimit)) : 0;
   const half = Math.floor(safeBid / 2);
   let choiTotal = 0;
   tenants.forEach((t) => {
-    if (limit > 0 && maxAmt > 0 && t.deposit > 0 && t.deposit <= limit) {
+    // 소액임차인 최우선변제는 대항요건(전입신고)을 갖춘 임차인에게만 적용한다.
+    const hasDaehangRequirement = Boolean(t.moveIn && t.moveInValid);
+    if (hasDaehangRequirement && limit > 0 && maxAmt > 0 && t.deposit > 0 && t.deposit <= limit) {
       const allow = Math.max(0, Math.min(t.deposit, maxAmt, half - choiTotal));
       if (allow > 0) {
         allocations.push({ order: 2, label: `소액임차인 최우선변제 (${t.name || '임차인'})`, amount: allow });
@@ -590,7 +628,8 @@ function simulateBaedang(bidPrice, rights, tenants, region, criteria) {
   });
   tenants.forEach((t) => {
     if (t.deposit > 0 && t.fixed && t.fixedValid && t.moveInValid) {
-      const remainDep = Math.max(0, t.deposit - (t._choi || 0));
+      const choi = Number.isFinite(Number(t._choi)) ? Math.max(0, Number(t._choi)) : 0;
+      const remainDep = Math.max(0, t.deposit - choi);
       if (remainDep > 0) {
         const wuseon = t.fixed > t.moveIn ? t.fixed : t.moveIn;
         priority.push({ kind: 'tenant', date: wuseon, label: `임차인 우선변제 (${t.name || '임차인'})`, amount: remainDep, ref: t });
@@ -601,7 +640,8 @@ function simulateBaedang(bidPrice, rights, tenants, region, criteria) {
 
   priority.forEach((p) => {
     if (remain <= 0) return;
-    const pay = Math.max(0, Math.min(p.amount, remain));
+    const claim = Number.isFinite(Number(p.amount)) ? Math.max(0, Number(p.amount)) : 0;
+    const pay = Math.max(0, Math.min(claim, remain));
     if (!pay) return;
     allocations.push({ order: 3, label: `${p.label} — ${p.date}`, amount: pay });
     p.ref._baedang = Math.max(0, (p.ref._baedang || 0) + pay);
@@ -762,16 +802,17 @@ function generateExplanation(rep) {
 }
 
 function analyzeCase(raw, region = 'other') {
-  const normalized = normalizeAnalyzePayload(raw, region);
-  const safeRaw = normalized.raw || {};
-  const effectiveRegion = normalized.region || region || 'other';
+  const safeInput = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const normalized = normalizeAnalyzePayload(safeInput, region);
+  const safeRaw = normalized.raw && typeof normalized.raw === 'object' && !Array.isArray(normalized.raw) ? normalized.raw : {};
+  const effectiveRegion = cleanText(normalized.region || region || 'other') || 'other';
   const rights = normalizeRights(safeRaw.rights);
   const tenantsRaw = normalizeTenants(safeRaw.tenants);
   const malso = findMalso(rights);
   const analyzedRights = analyzeRights(rights, malso);
   const tenants = analyzeTenants(tenantsRaw, malso);
 
-  const basic = safeRaw.basic || {};
+  const basic = safeRaw.basic && typeof safeRaw.basic === 'object' && !Array.isArray(safeRaw.basic) ? safeRaw.basic : {};
   const minBid = parseMoney(basic['최저매각가격'] || basic['최저가']);
   const appraisal = parseMoney(basic['감정평가액'] || basic['감정가']);
 
@@ -805,4 +846,17 @@ module.exports = {
   normalizeRegionKey,
   SMALL_TENANT_SCHEDULE,
   CHOI_U_SEON,
+  __test: {
+    normalizeDate,
+    parseMoney,
+    normalizeRights,
+    normalizeTenants,
+    findMalso,
+    analyzeRights,
+    analyzeTenants,
+    simulateBaedang,
+    calculateInherited,
+    assessRisk,
+    recommendBid,
+  },
 };
