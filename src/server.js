@@ -677,8 +677,53 @@ const ONBID_LIST_BASE_URL = 'https://apis.data.go.kr/B010003/OnbidRlstListSrvc2'
 const ONBID_DETAIL_BASE_URL = 'https://apis.data.go.kr/B010003/OnbidRlstDtlSrvc2';
 const ONBID_LIST_ENDPOINT = `${ONBID_LIST_BASE_URL}/getRlstCltrList2`;
 const ONBID_DETAIL_ENDPOINT = `${ONBID_DETAIL_BASE_URL}/getRlstDtlInf2`;
-const ONBID_DEFAULT_PRPT_DIV_CD = '0007,0010,0005,0004,0002,0003,0006,0008,0011';
+const ONBID_DEFAULT_PRPT_DIV_CD = '0007,0010,0005,0004,0002,0003,0006,0008,0011,0013';
+const ONBID_PRPT_DIV_CD_ALLOWLIST = new Set(['0002', '0003', '0004', '0005', '0006', '0007', '0008', '0010', '0011', '0013']);
+const ONBID_NUM_OF_ROWS_DEFAULT = 20;
+const ONBID_NUM_OF_ROWS_MIN = 1;
+const ONBID_NUM_OF_ROWS_MAX = 100;
+const ONBID_PAGE_NO_MIN = 1;
+const ONBID_PAGE_NO_MAX = 1000;
+const ONBID_PVCT_TRGT_VALUES = new Set(['N', 'Y', 'ALL']);
 const ONBID_SUCCESS_CODES = new Set(['00', '0000', 'NORMAL_CODE', 'INFO-00']);
+
+function parseOnbidPrptDivCd(value) {
+  const raw = sanitizeOnbidParam(value, 120);
+  if (!raw || raw.toUpperCase() === 'ALL') return { value: ONBID_DEFAULT_PRPT_DIV_CD };
+  const codes = [];
+  for (const token of raw.split(',').map((part) => part.trim()).filter(Boolean)) {
+    const code = token.padStart(4, '0');
+    if (!ONBID_PRPT_DIV_CD_ALLOWLIST.has(code)) return { error: '허용되지 않은 재산유형 코드가 포함되어 있습니다.' };
+    if (!codes.includes(code)) codes.push(code);
+  }
+  if (!codes.length) return { value: ONBID_DEFAULT_PRPT_DIV_CD };
+  return { value: codes.join(',') };
+}
+
+function parseOnbidPvctTrgtYn(value) {
+  const raw = sanitizeOnbidParam(value, 5).toUpperCase();
+  return ONBID_PVCT_TRGT_VALUES.has(raw) ? raw : 'N';
+}
+
+function onbidItemKey(item) {
+  const cltr = String(item?.cltrMngNo || item?.cltrNo || '').trim();
+  const pbct = String(item?.pbctCdtnNo || item?.pbctNo || '').trim();
+  if (!cltr && !pbct) return '';
+  return `${cltr}::${pbct}`;
+}
+
+function normalizeOnbidDateText(value) {
+  const text = String(value || '').trim();
+  if (!text) return '';
+  // 온비드 API는 일정 미정을 2999... sentinel로 보낸다.
+  if (text.replace(/[^0-9]/g, '').startsWith('2999')) return '';
+  return text;
+}
+
+function composeOnbidAddress(parts, fallback = '') {
+  const region = (parts || []).map((part) => String(part || '').trim()).filter(Boolean).join(' ');
+  return region || fallback;
+}
 
 function sanitizeOnbidParam(value, max = 80) {
   return String(value || '')
@@ -769,9 +814,14 @@ function normalizeOnbidListItem(itemXml) {
   const pbctNo = pickOnbid(itemXml, ['pbctCdtnNo', 'PBCT_CDTN_NO', 'pbctNo', 'PBCT_NO']);
   const sido = pickOnbid(itemXml, ['lctnSdnm', 'LCTN_SDNM', 'sido', 'SIDO']);
   const signgu = pickOnbid(itemXml, ['lctnSggnm', 'LCTN_SGGNM', 'signgu', 'SIGNGU']);
-  const rawAddress = pickOnbid(itemXml, ['ldnmAdrs', 'LDNM_ADRS', 'nmrdAdrs', 'NMRD_ADRS', 'lctnFullAddr', 'LCTN_FULL_ADDR']);
-  const pbctBegnDtm = pickOnbid(itemXml, ['pbctBegnDtm', 'PBCT_BEGN_DTM', 'bidStrtDtm', 'BID_STRT_DTM', 'bidPrdYmdStart']);
-  const pbctClsDtm = pickOnbid(itemXml, ['pbctClsDtm', 'PBCT_CLS_DTM', 'bidEndDtm', 'BID_END_DTM', 'bidPrdYmdEnd']);
+  const emd = pickOnbid(itemXml, ['lctnEmdNm', 'LCTN_EMD_NM', 'emdNm', 'EMD_NM']);
+  const ldnmAdrs = pickOnbid(itemXml, ['ldnmAdrs', 'LDNM_ADRS']);
+  const nmrdAdrs = pickOnbid(itemXml, ['nmrdAdrs', 'NMRD_ADRS']);
+  // 차세대 온비드 목록 API는 도로명/지번 주소를 따로 주지 않고 lctnSdnm·lctnSggnm·lctnEmdNm로 내려준다.
+  const rawAddress = pickOnbid(itemXml, ['lctnFullAddr', 'LCTN_FULL_ADDR', 'ldnmAdrs', 'LDNM_ADRS', 'nmrdAdrs', 'NMRD_ADRS'])
+    || composeOnbidAddress([sido, signgu, emd]);
+  const pbctBegnDtm = normalizeOnbidDateText(pickOnbid(itemXml, ['pbctBegnDtm', 'PBCT_BEGN_DTM', 'cltrBidBgngDt', 'CLTR_BID_BGNG_DT', 'bidStrtDtm', 'BID_STRT_DTM', 'bidPrdYmdStart']));
+  const pbctClsDtm = normalizeOnbidDateText(pickOnbid(itemXml, ['pbctClsDtm', 'PBCT_CLS_DTM', 'cltrBidEndDt', 'CLTR_BID_END_DT', 'bidEndDtm', 'BID_END_DTM', 'bidPrdYmdEnd']));
   const statNm = pickOnbid(itemXml, ['pbctStatNm', 'PBCT_STAT_NM', 'statNm', 'STAT_NM', 'bidStatNm', 'BID_STAT_NM']);
   return {
     cltrNo,
@@ -783,30 +833,33 @@ function normalizeOnbidListItem(itemXml) {
     onbidCltrNm: pickOnbid(itemXml, ['onbidCltrNm', 'cltrNm', 'ONBID_CLTR_NM', 'CLTR_NM']),
     onbidCltrno: pickOnbid(itemXml, ['onbidCltrno', 'onbidCltrNo', 'ONBID_CLTRNO', 'ONBID_CLTR_NO']),
     onbidPbancNo: pickOnbid(itemXml, ['onbidPbancNo', 'ONBID_PBANC_NO']),
-    ctgrFullNm: pickOnbid(itemXml, ['ctgrFullNm', 'CTGR_FULL_NM', 'cltrUsgLclsCtgrNm']),
+    ctgrFullNm: pickOnbid(itemXml, ['ctgrFullNm', 'CTGR_FULL_NM', 'cltrUsgLclsCtgrNm', 'cltrUsgSclsCtgrNm', 'cltrUsgMclsCtgrNm']),
     prptDivCd: pickOnbid(itemXml, ['prptDivCd', 'PRPT_DIV_CD']),
     prptDivNm: pickOnbid(itemXml, ['prptDivNm', 'PRPT_DIV_NM']),
+    pvctTrgtYn: pickOnbid(itemXml, ['pvctTrgtYn', 'PVCT_TRGT_YN']),
     pbctBegnDtm,
     pbctClsDtm,
     bidStrtDtm: pbctBegnDtm,
     bidEndDtm: pbctClsDtm,
     bidPrdYmdStart: pbctBegnDtm,
     bidPrdYmdEnd: pbctClsDtm,
-    minBidPrc: pickOnbid(itemXml, ['minBidPrc', 'lowstBidPrc', 'MIN_BID_PRC', 'LOWST_BID_PRC']),
+    minBidPrc: pickOnbid(itemXml, ['minBidPrc', 'lowstBidPrc', 'lowstBidPrcIndctCont', 'LOWST_BID_PRC_INDCT_CONT', 'MIN_BID_PRC', 'LOWST_BID_PRC']),
     apslAsesAvgAmt: pickOnbid(itemXml, ['apslAsesAvgAmt', 'apslEvlAmt', 'APSL_ASES_AVG_AMT', 'APSL_EVL_AMT']),
     sido,
     signgu,
     lctnSdnm: sido,
     lctnSggnm: signgu,
+    lctnEmdNm: emd,
     lot: pickOnbid(itemXml, ['lot', 'LOT']),
     rawAddress,
-    ldnmAdrs: pickOnbid(itemXml, ['ldnmAdrs', 'LDNM_ADRS']),
-    nmrdAdrs: pickOnbid(itemXml, ['nmrdAdrs', 'NMRD_ADRS']),
+    ldnmAdrs,
+    nmrdAdrs,
     lctnFullAddr: rawAddress,
     statNm,
     bidStatNm: statNm,
     dspsMthodNm: pickOnbid(itemXml, ['dspsMthodNm', 'DSPS_MTHOD_NM']),
-    pbctOrgNm: pickOnbid(itemXml, ['pbctOrgNm', 'rqstOrgNm', 'PBCT_ORG_NM', 'RQST_ORG_NM']),
+    pbctOrgNm: pickOnbid(itemXml, ['pbctOrgNm', 'rqstOrgNm', 'orgNm', 'PBCT_ORG_NM', 'RQST_ORG_NM', 'ORG_NM']),
+    usbdNft: pickOnbid(itemXml, ['usbdNft', 'USBD_NFT']),
   };
 }
 
@@ -814,10 +867,17 @@ function normalizeOnbidDetailItem(itemXml) {
   const cltrNo = pickOnbid(itemXml, ['cltrMngNo', 'CLTR_MNG_NO', 'cltrNo', 'CLTR_NO']);
   const plnmNo = pickOnbid(itemXml, ['plnmNo', 'PLNM_NO']);
   const pbctNo = pickOnbid(itemXml, ['pbctCdtnNo', 'PBCT_CDTN_NO', 'pbctNo', 'PBCT_NO']);
-  const ldnmAdrs = pickOnbid(itemXml, ['ldnmAdrs', 'LDNM_ADRS', 'lctnFullAddr', 'LCTN_FULL_ADDR']);
+  const sido = pickOnbid(itemXml, ['lctnSdnm', 'LCTN_SDNM', 'sido', 'SIDO']);
+  const signgu = pickOnbid(itemXml, ['lctnSggnm', 'LCTN_SGGNM', 'signgu', 'SIGNGU']);
+  const emd = pickOnbid(itemXml, ['lctnEmdNm', 'LCTN_EMD_NM', 'emdNm', 'EMD_NM']);
+  const onbidCltrNm = pickOnbid(itemXml, ['onbidCltrNm', 'cltrNm', 'ONBID_CLTR_NM', 'CLTR_NM']);
+  const ldnmAdrs = pickOnbid(itemXml, ['ldnmAdrs', 'LDNM_ADRS']);
   const nmrdAdrs = pickOnbid(itemXml, ['nmrdAdrs', 'NMRD_ADRS']);
-  const pbctBegnDtm = pickOnbid(itemXml, ['pbctBegnDtm', 'PBCT_BEGN_DTM', 'bidStrtDtm', 'BID_STRT_DTM']);
-  const pbctClsDtm = pickOnbid(itemXml, ['pbctClsDtm', 'PBCT_CLS_DTM', 'bidEndDtm', 'BID_END_DTM']);
+  const lctnFullAddr = pickOnbid(itemXml, ['lctnFullAddr', 'LCTN_FULL_ADDR'])
+    || ldnmAdrs || nmrdAdrs
+    || composeOnbidAddress([sido, signgu, emd], onbidCltrNm);
+  const pbctBegnDtm = normalizeOnbidDateText(pickOnbid(itemXml, ['pbctBegnDtm', 'PBCT_BEGN_DTM', 'cltrBidBgngDt', 'CLTR_BID_BGNG_DT', 'bidStrtDtm', 'BID_STRT_DTM']));
+  const pbctClsDtm = normalizeOnbidDateText(pickOnbid(itemXml, ['pbctClsDtm', 'PBCT_CLS_DTM', 'cltrBidEndDt', 'CLTR_BID_END_DT', 'bidEndDtm', 'BID_END_DTM']));
   const statNm = pickOnbid(itemXml, ['pbctStatNm', 'PBCT_STAT_NM', 'statNm', 'STAT_NM', 'bidStatNm', 'BID_STAT_NM']);
   const landArea = pickOnbid(itemXml, ['landSqms', 'LAND_SQMS']);
   const bldArea = pickOnbid(itemXml, ['bldSqms', 'BLD_SQMS']);
@@ -828,16 +888,22 @@ function normalizeOnbidDetailItem(itemXml) {
     pbctNo,
     pbctCdtnNo: pbctNo,
     cltrNm: pickOnbid(itemXml, ['cltrNm', 'onbidCltrNm', 'CLTR_NM', 'ONBID_CLTR_NM']),
-    onbidCltrNm: pickOnbid(itemXml, ['onbidCltrNm', 'cltrNm', 'ONBID_CLTR_NM', 'CLTR_NM']),
+    onbidCltrNm,
     onbidCltrno: pickOnbid(itemXml, ['onbidCltrno', 'onbidCltrNo', 'ONBID_CLTRNO', 'ONBID_CLTR_NO']),
     onbidPbancNo: pickOnbid(itemXml, ['onbidPbancNo', 'ONBID_PBANC_NO']),
-    ctgrFullNm: pickOnbid(itemXml, ['ctgrFullNm', 'CTGR_FULL_NM', 'cltrUsgLclsCtgrNm']),
+    ctgrFullNm: pickOnbid(itemXml, ['ctgrFullNm', 'CTGR_FULL_NM', 'cltrUsgLclsCtgrNm', 'cltrUsgSclsCtgrNm', 'cltrUsgMclsCtgrNm']),
     prptDivCd: pickOnbid(itemXml, ['prptDivCd', 'PRPT_DIV_CD']),
+    pvctTrgtYn: pickOnbid(itemXml, ['pvctTrgtYn', 'PVCT_TRGT_YN']),
     goodsNm: pickOnbid(itemXml, ['goodsNm', 'GOODS_NM']),
     ldnmAdrs,
     nmrdAdrs,
-    lctnFullAddr: ldnmAdrs || nmrdAdrs,
-    minBidPrc: pickOnbid(itemXml, ['minBidPrc', 'lowstBidPrc', 'MIN_BID_PRC', 'LOWST_BID_PRC']),
+    lctnFullAddr,
+    sido,
+    signgu,
+    lctnSdnm: sido,
+    lctnSggnm: signgu,
+    lctnEmdNm: emd,
+    minBidPrc: pickOnbid(itemXml, ['minBidPrc', 'lowstBidPrc', 'lowstBidPrcIndctCont', 'LOWST_BID_PRC_INDCT_CONT', 'MIN_BID_PRC', 'LOWST_BID_PRC']),
     apslAsesAvgAmt: pickOnbid(itemXml, ['apslAsesAvgAmt', 'apslEvlAmt', 'APSL_ASES_AVG_AMT', 'APSL_EVL_AMT']),
     landArea,
     bldArea,
@@ -850,7 +916,7 @@ function normalizeOnbidDetailItem(itemXml) {
     bidStatNm: statNm,
     dspsMthodNm: pickOnbid(itemXml, ['dspsMthodNm', 'DSPS_MTHOD_NM']),
     prptDivNm: pickOnbid(itemXml, ['prptDivNm', 'PRPT_DIV_NM']),
-    pbctOrgNm: pickOnbid(itemXml, ['pbctOrgNm', 'rqstOrgNm', 'PBCT_ORG_NM', 'RQST_ORG_NM']),
+    pbctOrgNm: pickOnbid(itemXml, ['pbctOrgNm', 'rqstOrgNm', 'orgNm', 'PBCT_ORG_NM', 'RQST_ORG_NM', 'ORG_NM']),
     potoUrlList: pickOnbid(itemXml, ['potoUrlList', 'POTO_URL_LIST']),
   };
 }
@@ -885,20 +951,49 @@ function safeOnbidDiagnostic(error) {
   return { status, resultCode, resultMsg, hint };
 }
 
-function onbidQueryDiagnostic(filters, items, totalCount) {
+function onbidQueryDiagnostic(filters, items, totalCount, meta = {}) {
+  const numOfRows = Number(meta.numOfRows || filters.numOfRows || ONBID_NUM_OF_ROWS_DEFAULT);
+  const pageNo = Number(meta.pageNo || filters.pageNo || ONBID_PAGE_NO_MIN);
+  const rawCount = Number.isFinite(Number(meta.rawCount)) ? Number(meta.rawCount) : items.length;
+  const filteredOutCount = Number.isFinite(Number(meta.filteredOutCount))
+    ? Number(meta.filteredOutCount)
+    : Math.max(0, rawCount - items.length);
+  const total = Number(totalCount || 0);
+  const totalPages = Math.max(1, Math.ceil(total / Math.max(1, numOfRows)));
+  const pvctLabel = { N: '입찰가능(N)', Y: '수의계약가능(Y)', ALL: '전체(N+Y)' }[filters.pvctTrgtYn] || filters.pvctTrgtYn;
   const appliedFilters = [
     filters.sido && `지역:${filters.sido}`,
     filters.signgu && `시군구:${filters.signgu}`,
     filters.query && `키워드:${filters.query}`,
     filters.bidStart && `시작:${filters.bidStart}`,
     filters.bidEnd && `종료:${filters.bidEnd}`,
+    filters.prptDivCd && `재산유형:${filters.prptDivCd}`,
+    filters.pvctTrgtYn && `조회대상:${pvctLabel}`,
   ].filter(Boolean);
-  const hint = items.length
-    ? '온비드 API 조회와 화면 표시가 정상입니다. 세부 조회 버튼으로 원문 상세를 확인하세요.'
-    : '결과가 없으면 지역/시군구/키워드/입찰기간 조건을 하나씩 줄여 다시 조회하세요.';
+  let hint = '온비드 API 조회와 화면 표시가 정상입니다. 세부 조회 버튼으로 원문 상세를 확인하세요.';
+  if (filteredOutCount > 0) {
+    hint = `온비드 원본 응답 ${rawCount}건 중 서버 재검증에서 ${filteredOutCount}건을 제외했습니다. 필터를 넓히거나 다음 페이지에서 이어 확인하세요.`;
+  }
+  if (!items.length) {
+    hint = rawCount > 0
+      ? `온비드 원본 응답 ${rawCount}건이 모두 서버 재검증에서 제외되었습니다. 필터를 넓히거나 이전/다음 페이지를 확인하세요.`
+      : '결과가 없으면 지역/시군구/키워드/입찰기간/재산유형 조건을 하나씩 줄여 다시 조회하세요.';
+  }
+  if (meta.partial) {
+    hint = `수의계약 대상 일부 조회가 실패해 성공한 응답만 표시했습니다. 잠시 후 다시 조회하세요. ${hint}`;
+  }
   return {
     appliedFilters,
-    totalCount: Number(totalCount || 0),
+    totalCount: total,
+    pageNo,
+    numOfRows,
+    totalPages,
+    rawCount,
+    filteredOutCount,
+    mergedSources: Array.isArray(meta.mergedSources) ? meta.mergedSources : [],
+    sourceTotalCounts: meta.sourceTotalCounts || null,
+    partial: Boolean(meta.partial),
+    upstreamErrors: Array.isArray(meta.upstreamErrors) ? meta.upstreamErrors : [],
     hint,
   };
 }
@@ -960,6 +1055,24 @@ async function fetchOnbid(endpoint, params, serviceKey) {
   }
 }
 
+async function fetchOnbidListPages(endpoint, baseParams, pvctTrgtYn, serviceKey) {
+  if (pvctTrgtYn !== 'ALL') {
+    const payload = await fetchOnbid(endpoint, { ...baseParams, pvctTrgtYn }, serviceKey);
+    return { payloads: [{ source: pvctTrgtYn, payload }], errors: [] };
+  }
+  // pvctTrgtYn은 단일 값만 받으므로 ALL은 N·Y 두 번 조회 후 중복을 제거해 합친다.
+  const targets = ['N', 'Y'];
+  const settled = await Promise.allSettled(targets.map((flag) => fetchOnbid(endpoint, { ...baseParams, pvctTrgtYn: flag }, serviceKey)));
+  const payloads = [];
+  const errors = [];
+  settled.forEach((outcome, index) => {
+    if (outcome.status === 'fulfilled') payloads.push({ source: targets[index], payload: outcome.value });
+    else errors.push({ source: targets[index], ...safeOnbidDiagnostic(outcome.reason) });
+  });
+  if (!payloads.length) throw settled.find((outcome) => outcome.status === 'rejected')?.reason || createOnbidUpstreamError('온비드 API 조회 실패');
+  return { payloads, errors };
+}
+
 function numberInRange(value, fallback, min, max) {
   const number = Number(String(value || '').replace(/[^0-9]/g, ''));
   if (!Number.isFinite(number) || number < min) return fallback;
@@ -976,38 +1089,70 @@ app.get('/api/onbid/items', async (req, res) => {
     const signgu = sanitizeOnbidParam(req.query.signgu || req.query.lctnSggnm, 30);
     const bidStart = sanitizeOnbidParam(req.query.bidPrdYmdStart, 8);
     const bidEnd = sanitizeOnbidParam(req.query.bidPrdYmdEnd, 8);
-    const pageNo = String(numberInRange(req.query.pageNo, 1, 1, 100));
-    const numOfRows = String(numberInRange(req.query.numOfRows, 10, 1, 20));
-    const prptDivCd = sanitizeOnbidParam(req.query.prptDivCd, 80) || ONBID_DEFAULT_PRPT_DIV_CD;
-    const pvctTrgtYn = sanitizeOnbidParam(req.query.pvctTrgtYn, 1).toUpperCase() === 'Y' ? 'Y' : 'N';
+    const pageNo = String(numberInRange(req.query.pageNo, ONBID_PAGE_NO_MIN, ONBID_PAGE_NO_MIN, ONBID_PAGE_NO_MAX));
+    const numOfRows = String(numberInRange(req.query.numOfRows, ONBID_NUM_OF_ROWS_DEFAULT, ONBID_NUM_OF_ROWS_MIN, ONBID_NUM_OF_ROWS_MAX));
+    const prptDiv = parseOnbidPrptDivCd(req.query.prptDivCd);
+    if (prptDiv.error) return res.status(400).json(errorBody(req, prptDiv.error));
+    const prptDivCd = prptDiv.value;
+    const pvctTrgtYn = parseOnbidPvctTrgtYn(req.query.pvctTrgtYn);
 
-    const payload = await fetchOnbid(ONBID_LIST_ENDPOINT, {
+    const baseParams = {
       pageNo,
       numOfRows,
       resultType: 'json',
       prptDivCd,
-      pvctTrgtYn,
       onbidCltrNm: query,
       lctnSdnm: sido,
       lctnSggnm: signgu,
       bidPrdYmdStart: bidStart,
       bidPrdYmdEnd: bidEnd,
-    }, key);
+    };
+    const { payloads, errors: upstreamErrors } = await fetchOnbidListPages(ONBID_LIST_ENDPOINT, baseParams, pvctTrgtYn, key);
 
     const filters = { query, sido, signgu, bidStart, bidEnd, prptDivCd, pvctTrgtYn };
-    const items = onbidItemsFromResponse(payload)
-      .map(normalizeOnbidListItem)
-      .filter((item) => onbidMatchesFilters(item, { query, sido, signgu, bidStart, bidEnd }));
-    const totalCount = onbidTotalCount(payload, items.length);
+    const seenKeys = new Set();
+    const rawItems = [];
+    const sourceTotalCounts = {};
+    let totalCount = 0;
+    payloads.forEach(({ source, payload }) => {
+      sourceTotalCounts[source] = onbidTotalCount(payload, 0);
+      totalCount += sourceTotalCounts[source];
+      onbidItemsFromResponse(payload).forEach((rawItem) => {
+        const normalized = normalizeOnbidListItem(rawItem);
+        const dedupeKey = onbidItemKey(normalized);
+        if (dedupeKey) {
+          if (seenKeys.has(dedupeKey)) return;
+          seenKeys.add(dedupeKey);
+        }
+        rawItems.push(normalized);
+      });
+    });
+    const rawCount = rawItems.length;
+    const items = rawItems.filter((item) => onbidMatchesFilters(item, { query, sido, signgu, bidStart, bidEnd }));
+    const filteredOutCount = Math.max(0, rawCount - items.length);
+    const queryMeta = {
+      rawCount,
+      filteredOutCount,
+      pageNo: Number(pageNo),
+      numOfRows: Number(numOfRows),
+      mergedSources: pvctTrgtYn === 'ALL' ? payloads.map(({ source }) => source) : [],
+      sourceTotalCounts: pvctTrgtYn === 'ALL' ? sourceTotalCounts : null,
+      partial: pvctTrgtYn === 'ALL' && upstreamErrors.length > 0,
+      upstreamErrors,
+    };
+    const totalPages = Math.max(1, Math.ceil(totalCount / Math.max(1, Number(numOfRows))));
     return res.json({
       ok: true,
       count: items.length,
+      rawCount,
+      filteredOutCount,
       totalCount,
+      totalPages,
       pageNo: Number(pageNo),
       numOfRows: Number(numOfRows),
       keyword: query,
       filters,
-      diagnostic: onbidQueryDiagnostic(filters, items, totalCount),
+      diagnostic: onbidQueryDiagnostic(filters, items, totalCount, queryMeta),
       items,
       requestId: req.requestId,
     });
