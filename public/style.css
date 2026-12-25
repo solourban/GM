@@ -411,6 +411,40 @@ input, select, button { font-family: inherit; font-size: inherit; color: inherit
 .v2-onbid-result-summary {
   border-left: 4px solid var(--accent);
 }
+.v2-onbid-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--bg);
+}
+.v2-onbid-page-meta {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+  color: var(--ink-3);
+  font-size: 12px;
+}
+.v2-onbid-page-meta b {
+  color: var(--ink);
+  font-size: 13px;
+}
+.v2-onbid-page-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.v2-onbid-page-actions .v2-secondary-btn {
+  min-height: 36px;
+  padding: 0 12px;
+  font-size: 12.5px;
+}
 .v2-onbid-next-check {
   background: var(--accent-soft);
 }
@@ -1091,6 +1125,15 @@ input, select, button { font-family: inherit; font-size: inherit; color: inherit
   }
   body .v2-onbid-search .v2-field:nth-child(3) {
     grid-column: 1 / -1;
+  }
+  body .v2-onbid-pagination {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+  body .v2-onbid-page-actions {
+    display: grid;
+    grid-template-columns: repeat(2,minmax(0,1fr));
   }
   body #v2PositioningNote {
     margin-top: 8px !important;

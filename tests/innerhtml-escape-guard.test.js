@@ -77,7 +77,8 @@ const savedTab = read('public/app-v2-saved-tab.js');
 [
   'const esc = (value)',
   '${esc(propertyTypes()?.usageOf(item) || item.usage || \'-\')}',
-  '${esc(item.minBid || formatWon(item.minBid))}',
+  '${esc(formatWon(item.minBid))}',
+  '${esc(formatWon(item.appraisal))}',
   '${esc(decision(item, score))}',
   'data-case-no="${esc(item.caseNo || \'\')}"',
   'root.innerHTML = items.length ? renderSaved(items) : renderEmpty()',

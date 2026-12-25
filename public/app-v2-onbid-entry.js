@@ -1,6 +1,25 @@
 (() => {
   const TAB = 'onbid';
   const PANEL_ID = 'v2OnbidEntryPanel';
+  const DEFAULT_NUM_OF_ROWS = 20;
+  const MAX_PAGE_NO = 1000;
+  const NUM_OF_ROWS_OPTIONS = [20, 50, 100];
+  const PVCT_TRGT_OPTIONS = [
+    ['N', '입찰가능 (수의계약 불가)'],
+    ['Y', '수의계약 가능'],
+    ['ALL', '전체 (N+Y)'],
+  ];
+  const PVCT_TRGT_SUMMARY = { N: '입찰가능(N)', Y: '수의계약가능(Y)', ALL: '전체(N+Y)' };
+  const PRPT_DIV_OPTIONS = [
+    ['', '전체 재산유형'],
+    ['0007', '압류재산'],
+    ['0010', '국유재산'],
+    ['0002', '공유재산'],
+    ['0003', '금융권담보재산'],
+    ['0005', '기타일반재산'],
+  ];
+  const PRPT_DIV_LABELS = Object.fromEntries(PRPT_DIV_OPTIONS);
+  const PAGINATION_HINT = '같은 소재지/물건이 몰릴 때는 시·도나 기간을 좁히거나 다음 페이지로 넘기세요.';
   const clean = (value) => String(value ?? '').replace(/\s+/g, ' ').trim();
   const onbidState = {
     config: null,
@@ -8,10 +27,17 @@
     error: '',
     items: [],
     totalCount: 0,
+    totalPages: 1,
+    pageNo: 1,
+    numOfRows: DEFAULT_NUM_OF_ROWS,
+    rawCount: 0,
+    filteredOutCount: 0,
+    pvctTrgtYn: 'N',
+    prptDivCd: '',
     requestId: '',
     diagnostic: null,
     upstream: null,
-    filters: { lctnSdnm: '', lctnSggnm: '', keyword: '', bidPrdYmdStart: '', bidPrdYmdEnd: '' },
+    filters: { lctnSdnm: '', lctnSggnm: '', keyword: '', bidPrdYmdStart: '', bidPrdYmdEnd: '', pvctTrgtYn: 'N', prptDivCd: '' },
     detailStatus: 'idle',
     detailError: '',
     detail: null,
@@ -19,6 +45,21 @@
     detailCltrMngNo: '',
     detailPbctCdtnNo: '',
   };
+
+  function normalizePvctTrgt(value) {
+    const v = clean(value).toUpperCase();
+    return PVCT_TRGT_OPTIONS.some(([code]) => code === v) ? v : 'N';
+  }
+
+  function normalizePrptDiv(value) {
+    const v = clean(value).replace(/[^0-9]/g, '');
+    return Object.prototype.hasOwnProperty.call(PRPT_DIV_LABELS, v) ? v : '';
+  }
+
+  function normalizeNumOfRows(value) {
+    const n = Number(clean(value).replace(/[^0-9]/g, ''));
+    return NUM_OF_ROWS_OPTIONS.includes(n) ? n : DEFAULT_NUM_OF_ROWS;
+  }
 
   function esc(value) {
     return String(value ?? '').replace(/[&<>"']/g, (c) => ({
@@ -74,7 +115,14 @@
     const filters = Array.isArray(diagnostic.appliedFilters) && diagnostic.appliedFilters.length
       ? `조건: ${diagnostic.appliedFilters.join(' / ')}`
       : '조건: 전체';
-    return `<p class="v2-note">${esc(filters)} · ${esc(diagnostic.hint || '')}</p>`;
+    const parts = [filters];
+    if (diagnostic.rawCount !== undefined && diagnostic.rawCount !== null) {
+      const filteredOut = Number(diagnostic.filteredOutCount) || 0;
+      parts.push(`업스트림 수신 ${Number(diagnostic.rawCount)}건${filteredOut > 0 ? ` · 서버 재검증 제외 ${filteredOut}건` : ''}`);
+    }
+    if (diagnostic.partial) parts.push('수의계약 대상 일부 조회 실패');
+    parts.push(diagnostic.hint || '');
+    return `<p class="v2-note">${esc(parts.filter(Boolean).join(' · '))}</p>`;
   }
 
   function renderUpstreamDiagnostic(upstream) {
@@ -117,8 +165,47 @@
       filters.bidPrdYmdStart || filters.bidPrdYmdEnd
         ? `기간 ${filters.bidPrdYmdStart || '시작 미지정'}~${filters.bidPrdYmdEnd || '종료 미지정'}`
         : '',
+      filters.prptDivCd ? `재산유형 ${PRPT_DIV_LABELS[filters.prptDivCd] || filters.prptDivCd}` : '',
+      filters.pvctTrgtYn ? `조회대상 ${PVCT_TRGT_SUMMARY[filters.pvctTrgtYn] || filters.pvctTrgtYn}` : '',
     ].filter(Boolean);
     return parts.join(' / ') || '전체 조건';
+  }
+
+  function totalPagesFor(totalCount = onbidState.totalCount, numOfRows = onbidState.numOfRows) {
+    const rows = Math.max(1, normalizeNumOfRows(numOfRows));
+    return Math.max(1, Math.ceil(Math.max(0, Number(totalCount) || 0) / rows));
+  }
+
+  function paginationModel() {
+    const totalCount = Math.max(0, Number(onbidState.totalCount) || 0);
+    const totalPages = Math.max(1, Number(onbidState.totalPages) || totalPagesFor(totalCount, onbidState.numOfRows));
+    const pageNo = Math.max(1, Number(onbidState.pageNo) || 1);
+    return {
+      totalCount,
+      totalPages,
+      pageNo,
+      hasPrev: pageNo > 1,
+      hasNext: pageNo < Math.min(totalPages, MAX_PAGE_NO),
+    };
+  }
+
+  function renderPagination(placement = 'bottom') {
+    if (onbidState.status !== 'success') return '';
+    const model = paginationModel();
+    if (model.totalCount <= 0 && model.pageNo <= 1) return '';
+    return `
+      <div class="v2-onbid-pagination" data-onbid-pagination="${esc(placement)}" style="grid-column:1/-1">
+        <div class="v2-onbid-page-meta">
+          <b>총 ${esc(model.totalCount.toLocaleString('ko-KR'))}건</b>
+          <span>${esc(String(model.pageNo))} / ${esc(String(model.totalPages))} 페이지</span>
+          <span>페이지당 ${esc(String(onbidState.numOfRows))}건</span>
+        </div>
+        <div class="v2-onbid-page-actions">
+          <button type="button" class="v2-secondary-btn" data-onbid-action="page" data-onbid-page="${model.pageNo - 1}" ${model.hasPrev ? '' : 'disabled'}>이전 페이지</button>
+          <button type="button" class="v2-secondary-btn" data-onbid-action="page" data-onbid-page="${model.pageNo + 1}" ${model.hasNext ? '' : 'disabled'}>다음 페이지</button>
+        </div>
+      </div>
+    `;
   }
 
   function renderResultState(kind, title, message, options = {}) {
@@ -166,12 +253,14 @@
 
   function normalizeItem(item) {
     const name = itemValue(item, ['cltrNm', 'onbidCltrNm', 'CLTR_NM', 'ONBID_CLTR_NM', '물건명']);
-    const address = itemValue(item, ['lctnFullAddr', 'ldnmAdrs', 'nmrdAdrs', 'lctnDtlAddr', 'addr', 'LCTN_FULL_ADDR', 'LDNM_ADRS', 'NMRD_ADRS', 'LCTN_DTL_ADDR', '소재지']);
-    const price = itemValue(item, ['minBidPrc', 'lowstBidPrc', 'LOWST_BID_PRC', 'MIN_BID_PRC', '최저입찰가']);
-    const appraisal = itemValue(item, ['apslAsesAvgAmt', 'appraisalAmt', 'APSL_ASES_AVG_AMT', '감정평가액', '감정가']);
-    const bidStart = itemValue(item, ['bidStrtDtm', 'bidPrdYmdStart', 'BID_STRT_DTM', '입찰시작일']);
-    const bidEnd = itemValue(item, ['bidEndDtm', 'bidPrdYmdEnd', 'BID_END_DTM', '입찰종료일']);
-    const org = itemValue(item, ['pbctOrgNm', 'rqstOrgNm', 'PBCT_ORG_NM', 'RQST_ORG_NM', '공고기관']);
+    const address = itemValue(item, ['lctnFullAddr', 'ldnmAdrs', 'nmrdAdrs', 'lctnDtlAddr', 'addr', 'LCTN_FULL_ADDR', 'LDNM_ADRS', 'NMRD_ADRS', 'LCTN_DTL_ADDR', '소재지'])
+      || [itemValue(item, ['lctnSdnm', 'sido']), itemValue(item, ['lctnSggnm', 'signgu']), itemValue(item, ['lctnEmdNm'])]
+        .filter(Boolean).join(' ');
+    const price = itemValue(item, ['minBidPrc', 'lowstBidPrc', 'lowstBidPrcIndctCont', 'LOWST_BID_PRC', 'MIN_BID_PRC', 'LOWST_BID_PRC_INDCT_CONT', '최저입찰가']);
+    const appraisal = itemValue(item, ['apslAsesAvgAmt', 'apslEvlAmt', 'appraisalAmt', 'APSL_ASES_AVG_AMT', 'APSL_EVL_AMT', '감정평가액', '감정가']);
+    const bidStart = itemValue(item, ['bidStrtDtm', 'bidPrdYmdStart', 'cltrBidBgngDt', 'BID_STRT_DTM', 'CLTR_BID_BGNG_DT', '입찰시작일']);
+    const bidEnd = itemValue(item, ['bidEndDtm', 'bidPrdYmdEnd', 'cltrBidEndDt', 'BID_END_DTM', 'CLTR_BID_END_DT', '입찰종료일']);
+    const org = itemValue(item, ['pbctOrgNm', 'rqstOrgNm', 'orgNm', 'PBCT_ORG_NM', 'RQST_ORG_NM', 'ORG_NM', '공고기관']);
     const cltrMngNo = itemValue(item, ['cltrMngNo', 'cltrNo', 'CLTR_MNG_NO', 'CLTR_NO', '물건관리번호']);
     const pbctNo = itemValue(item, ['pbctNo', 'pbctCdtnNo', 'PBCT_NO', 'PBCT_CDTN_NO', '공고번호']);
     const method = itemValue(item, ['dspsMthodNm', 'dspsMthodCdNm', 'DSPS_MTHOD_NM', '처분방식']);
@@ -269,7 +358,9 @@
   }
 
   function formValue(name) {
-    return clean(document.querySelector(`[data-onbid-field="${name}"]`)?.value ?? onbidState.filters[name]);
+    const el = document.querySelector(`[data-onbid-field="${name}"]`);
+    const fallback = onbidState.filters[name] ?? onbidState[name] ?? '';
+    return clean(el ? el.value : fallback);
   }
 
   function readFilters() {
@@ -279,14 +370,18 @@
       keyword: formValue('keyword'),
       bidPrdYmdStart: formValue('bidPrdYmdStart').replace(/[^0-9]/g, '').slice(0, 8),
       bidPrdYmdEnd: formValue('bidPrdYmdEnd').replace(/[^0-9]/g, '').slice(0, 8),
+      pvctTrgtYn: normalizePvctTrgt(formValue('pvctTrgtYn')),
+      prptDivCd: normalizePrptDiv(formValue('prptDivCd')),
     };
   }
 
-  function buildSearchParams(filters) {
+  function buildSearchParams(filters, options = {}) {
     const params = new URLSearchParams();
-    params.set('pageNo', '1');
-    params.set('numOfRows', '10');
-    Object.entries(filters).forEach(([key, value]) => {
+    const pageNo = Math.max(1, Math.min(MAX_PAGE_NO, Math.floor(Number(options.pageNo) || 1)));
+    const numOfRows = normalizeNumOfRows(options.numOfRows ?? DEFAULT_NUM_OF_ROWS);
+    params.set('pageNo', String(pageNo));
+    params.set('numOfRows', String(numOfRows));
+    Object.entries(filters || {}).forEach(([key, value]) => {
       if (value) params.set(key, value);
     });
     return params;
@@ -299,7 +394,7 @@
     return params;
   }
 
-  async function runSearch() {
+  async function runSearch(options = {}) {
     if (!onbidState.config?.hasOnbid) {
       onbidState.status = 'error';
       onbidState.error = 'ONBID_API_KEY 설정 후 검색할 수 있습니다.';
@@ -307,12 +402,24 @@
       return;
     }
 
-    const filters = readFilters();
-    const params = buildSearchParams(filters);
+    const useStored = Boolean(options.useStored);
+    const filters = useStored ? { ...onbidState.filters } : readFilters();
+    const numOfRows = useStored ? normalizeNumOfRows(onbidState.numOfRows) : normalizeNumOfRows(formValue('numOfRows'));
+    const pageNo = options.resetPage === false
+      ? Math.max(1, Math.min(MAX_PAGE_NO, Math.floor(Number(options.pageNo) || onbidState.pageNo || 1)))
+      : 1;
     onbidState.filters = filters;
+    onbidState.pvctTrgtYn = filters.pvctTrgtYn;
+    onbidState.prptDivCd = filters.prptDivCd;
+    onbidState.numOfRows = numOfRows;
+    onbidState.pageNo = pageNo;
     onbidState.status = 'loading';
     onbidState.error = '';
     onbidState.items = [];
+    onbidState.totalCount = 0;
+    onbidState.totalPages = 1;
+    onbidState.rawCount = 0;
+    onbidState.filteredOutCount = 0;
     onbidState.diagnostic = null;
     onbidState.upstream = null;
     onbidState.detailStatus = 'idle';
@@ -323,6 +430,7 @@
     renderIntoDom();
 
     try {
+      const params = buildSearchParams(filters, { pageNo, numOfRows });
       const res = await fetch(`/api/onbid/items?${params.toString()}`, { headers: { Accept: 'application/json' } });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || data.ok === false) {
@@ -330,9 +438,15 @@
         apiError.upstream = data.upstream || null;
         throw apiError;
       }
+      const items = Array.isArray(data.items) ? data.items : [];
       onbidState.status = 'success';
-      onbidState.items = Array.isArray(data.items) ? data.items : [];
-      onbidState.totalCount = Number(data.totalCount || onbidState.items.length || 0);
+      onbidState.items = items;
+      onbidState.totalCount = Number(data.totalCount ?? items.length ?? 0);
+      onbidState.totalPages = Number(data.totalPages) || totalPagesFor(onbidState.totalCount, numOfRows);
+      onbidState.pageNo = Math.max(1, Number(data.pageNo) || pageNo);
+      onbidState.numOfRows = normalizeNumOfRows(data.numOfRows ?? numOfRows);
+      onbidState.rawCount = Number(data.rawCount ?? items.length);
+      onbidState.filteredOutCount = Number(data.filteredOutCount ?? 0);
       onbidState.requestId = clean(data.requestId || '');
       onbidState.diagnostic = data.diagnostic || null;
     } catch (error) {
@@ -343,6 +457,14 @@
     renderIntoDom();
   }
 
+  function goToPage(targetPage) {
+    const totalPages = Math.max(1, Number(onbidState.totalPages) || totalPagesFor(onbidState.totalCount, onbidState.numOfRows));
+    const maxPage = Math.min(totalPages, MAX_PAGE_NO);
+    const nextPage = Math.max(1, Math.min(maxPage, Math.floor(Number(targetPage) || 1)));
+    if (nextPage === onbidState.pageNo) return Promise.resolve();
+    return runSearch({ pageNo: nextPage, resetPage: false, useStored: true });
+  }
+
   function resetSearchState(nextFilters = {}) {
     onbidState.filters = {
       lctnSdnm: clean(nextFilters.lctnSdnm),
@@ -350,7 +472,16 @@
       keyword: clean(nextFilters.keyword),
       bidPrdYmdStart: clean(nextFilters.bidPrdYmdStart),
       bidPrdYmdEnd: clean(nextFilters.bidPrdYmdEnd),
+      pvctTrgtYn: normalizePvctTrgt(nextFilters.pvctTrgtYn),
+      prptDivCd: normalizePrptDiv(nextFilters.prptDivCd),
     };
+    onbidState.pvctTrgtYn = onbidState.filters.pvctTrgtYn;
+    onbidState.prptDivCd = onbidState.filters.prptDivCd;
+    onbidState.pageNo = 1;
+    onbidState.numOfRows = DEFAULT_NUM_OF_ROWS;
+    onbidState.totalPages = 1;
+    onbidState.rawCount = 0;
+    onbidState.filteredOutCount = 0;
     onbidState.status = 'idle';
     onbidState.error = '';
     onbidState.items = [];
@@ -400,7 +531,7 @@
       return renderResultState(
         'loading',
         '온비드 공매 물건을 조회하고 있습니다.',
-        `${filterSummary()} 기준으로 기본 10건을 먼저 불러옵니다.`,
+        `${filterSummary()} 기준으로 페이지당 ${onbidState.numOfRows}건씩 불러옵니다.`,
         { label: '조회 중', extra: '<div class="v2-loading"><span class="v2-spinner"></span><span class="v2-note">응답이 도착하면 이 영역에 목록이 표시됩니다.</span></div>' }
       );
     }
@@ -418,24 +549,32 @@
     }
     if (onbidState.status !== 'success') return '';
     if (!onbidState.items.length) {
+      const hasPages = Number(onbidState.totalCount) > 0 || Number(onbidState.pageNo) > 1;
+      const prevPageBtn = hasPages && Number(onbidState.pageNo) > 1
+        ? `<button class="v2-secondary-btn" data-onbid-action="page" data-onbid-page="${Number(onbidState.pageNo) - 1}">이전 페이지</button>`
+        : '';
       return renderResultState(
         'empty',
         '검색된 공매 물건이 없습니다.',
-        '지역을 넓히거나 키워드·입찰기간 조건을 비워 다시 조회하세요.',
+        '지역을 넓히거나 키워드·입찰기간·재산유형 조건을 비워 다시 조회하세요.',
         {
           label: '조회 결과',
-          extra: `${renderDiagnosticNote(onbidState.diagnostic)}<p class="v2-note">현재 조건: ${esc(filterSummary())}</p>`,
-          actions: '<button class="v2-secondary-btn" data-onbid-action="clear-filters">조건 비우기</button><button class="v2-secondary-btn" data-onbid-action="sample-search">서울 아파트 샘플</button>',
+          extra: `${renderDiagnosticNote(onbidState.diagnostic)}<p class="v2-note">현재 조건: ${esc(filterSummary())}</p><p class="v2-note">${esc(PAGINATION_HINT)}</p>${hasPages ? renderPagination('empty') : ''}`,
+          actions: `${prevPageBtn}<button class="v2-secondary-btn" data-onbid-action="clear-filters">조건 비우기</button><button class="v2-secondary-btn" data-onbid-action="sample-search">서울 아파트 샘플</button>`,
         }
       );
     }
+    const pageModel = paginationModel();
     return `
       <div class="v2-info wide v2-onbid-result-summary">
         <div class="k">조회 결과</div>
-        <div class="v">${esc(String(onbidState.items.length))}건 표시 / 전체 ${esc(String(onbidState.totalCount || onbidState.items.length))}건</div>
+        <div class="v">총 ${esc(pageModel.totalCount.toLocaleString('ko-KR'))}건 · ${esc(String(pageModel.pageNo))} / ${esc(String(pageModel.totalPages))} 페이지</div>
+        <p class="v2-note">이번 페이지 ${esc(String(onbidState.items.length))}건 표시 · 페이지당 ${esc(String(onbidState.numOfRows))}건</p>
         <p class="v2-note">현재 조건: ${esc(filterSummary())}</p>
         <p class="v2-note">상세 조회는 같은 온비드 탭 안에 표시합니다.${onbidState.requestId ? ` 요청ID: ${esc(onbidState.requestId)}` : ''}</p>
+        <p class="v2-note">${esc(PAGINATION_HINT)}</p>
         ${renderDiagnosticNote(onbidState.diagnostic)}
+        ${renderPagination('top')}
       </div>
       ${renderMobileItems(onbidState.items)}
       <div class="v2-table-wrap v2-onbid-table-wrap" style="grid-column:1/-1">
@@ -458,6 +597,7 @@
           </tbody>
         </table>
       </div>
+      ${renderPagination('bottom')}
     `;
   }
 
@@ -561,12 +701,15 @@
               <label class="v2-field"><span>키워드</span><input data-onbid-field="keyword" value="${esc(onbidState.filters.keyword)}" placeholder="예: 아파트, 토지"></label>
               <label class="v2-field"><span>입찰시작일</span><input data-onbid-field="bidPrdYmdStart" value="${esc(onbidState.filters.bidPrdYmdStart)}" placeholder="YYYYMMDD" inputmode="numeric"></label>
               <label class="v2-field"><span>입찰종료일</span><input data-onbid-field="bidPrdYmdEnd" value="${esc(onbidState.filters.bidPrdYmdEnd)}" placeholder="YYYYMMDD" inputmode="numeric"></label>
+              <label class="v2-field"><span>재산유형</span><select data-onbid-field="prptDivCd">${PRPT_DIV_OPTIONS.map(([value, label]) => `<option value="${esc(value)}" ${value === onbidState.filters.prptDivCd ? 'selected' : ''}>${esc(label)}</option>`).join('')}</select></label>
+              <label class="v2-field"><span>조회 대상</span><select data-onbid-field="pvctTrgtYn">${PVCT_TRGT_OPTIONS.map(([value, label]) => `<option value="${esc(value)}" ${value === onbidState.filters.pvctTrgtYn ? 'selected' : ''}>${esc(label)}</option>`).join('')}</select></label>
+              <label class="v2-field"><span>조회 건수</span><select data-onbid-field="numOfRows">${NUM_OF_ROWS_OPTIONS.map((value) => `<option value="${esc(String(value))}" ${value === onbidState.numOfRows ? 'selected' : ''}>${esc(String(value))}건씩</option>`).join('')}</select></label>
             </div>
             <div class="v2-cta-row">
               <button class="v2-btn" data-onbid-action="search" ${ready ? '' : 'disabled'}>${onbidState.status === 'loading' ? '조회 중...' : '온비드 물건 조회'}</button>
               <button class="v2-secondary-btn" data-onbid-action="sample-search" ${ready ? '' : 'disabled'}>서울 아파트 샘플</button>
               <button class="v2-secondary-btn" data-onbid-action="clear-filters">조건 초기화</button>
-              ${ready ? '<span class="v2-note">기본 10건만 우선 조회합니다.</span>' : '<span class="v2-note">ONBID_API_KEY 설정 후 조회할 수 있습니다.</span>'}
+              ${ready ? `<span class="v2-note">페이지당 ${esc(String(onbidState.numOfRows))}건씩 조회하고 이전/다음 페이지로 이동합니다.</span>` : '<span class="v2-note">ONBID_API_KEY 설정 후 조회할 수 있습니다.</span>'}
             </div>
           </div>
         </div>
@@ -630,6 +773,10 @@
         resetSearchState();
         return;
       }
+      if (onbidAction?.dataset.onbidAction === 'page') {
+        goToPage(Number(onbidAction.dataset.onbidPage));
+        return;
+      }
       if (onbidAction?.dataset.onbidAction === 'detail') {
         runDetail(onbidAction.dataset.cltrMngNo, onbidAction.dataset.pbctCdtnNo);
         return;
@@ -648,6 +795,24 @@
       scheduleSync();
     });
   }
+
+  window.__auctionOnbid = {
+    state: onbidState,
+    normalizePvctTrgt,
+    normalizePrptDiv,
+    normalizeNumOfRows,
+    readFilters,
+    buildSearchParams,
+    paginationModel,
+    renderPagination,
+    filterSummary,
+    normalizeItem,
+    resetSearchState,
+    goToPage,
+    runSearch,
+    renderResults,
+    renderPanel,
+  };
 
   document.addEventListener('DOMContentLoaded', boot);
 })();

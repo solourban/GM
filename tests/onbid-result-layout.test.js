@@ -42,6 +42,16 @@ requireIncludes(front, 'onbidState.detailCltrMngNo = clean(cltrMngNo)', 'Onbid d
 requireIncludes(front, 'data-onbid-action="detail" data-cltr-mng-no="${esc(onbidState.detailCltrMngNo)}"', 'Onbid detail retry action');
 requireIncludes(front, 'function filterSummary(filters = onbidState.filters)', 'Onbid filter summary helper');
 requireIncludes(front, 'function renderResultState(kind, title, message, options = {})', 'Onbid dedicated result state renderer');
+requireIncludes(front, 'function renderPagination(placement = \'bottom\')', 'Onbid pagination renderer');
+requireIncludes(front, 'function goToPage(targetPage)', 'Onbid page navigation handler');
+requireIncludes(front, 'function normalizeNumOfRows(value)', 'Onbid row count normalizer');
+requireIncludes(front, "['0007', '압류재산']", 'Onbid property type option 0007');
+requireIncludes(front, "['0010', '국유재산']", 'Onbid property type option 0010');
+requireIncludes(front, "['0002', '공유재산']", 'Onbid property type option 0002');
+requireIncludes(front, "['0003', '금융권담보재산']", 'Onbid property type option 0003');
+requireIncludes(front, "['0005', '기타일반재산']", 'Onbid property type option 0005');
+requireIncludes(front, "['Y', '수의계약 가능']", 'Onbid pvctTrgtYn Y option');
+requireIncludes(front, "['ALL', '전체 (N+Y)']", 'Onbid pvctTrgtYn ALL option');
 requireIncludes(front, "'empty',", 'Onbid empty result state branch');
 requireIncludes(front, 'v2-onbid-result-summary', 'Onbid success result summary class');
 requireIncludes(front, 'v2-onbid-next-check', 'Onbid detail next-check card');
@@ -59,6 +69,20 @@ requireIncludes(style, '.v2-onbid-next-check {', 'Onbid next-check card styles')
 requireIncludes(style, '.v2-onbid-raw summary {', 'Onbid raw detail disclosure styles');
 requireIncludes(style, 'body .v2-onbid-search .v2-input-grid {', 'Onbid mobile search grid should be compact');
 requireIncludes(style, 'body .v2-onbid-search .v2-field:nth-child(3) {', 'Onbid keyword field should keep a full-width row');
+requireIncludes(front, 'v2-onbid-pagination', 'Onbid pagination block');
+requireIncludes(front, 'v2-onbid-page-actions', 'Onbid pagination button grouping');
+requireIncludes(front, 'data-onbid-action="page"', 'Onbid pagination button action');
+requireIncludes(front, 'data-onbid-pagination="${esc(placement)}"', 'Onbid pagination placement attribute');
+requireIncludes(front, "renderPagination('top')", 'Onbid top pagination placement');
+requireIncludes(front, "renderPagination('bottom')", 'Onbid bottom pagination placement');
+requireIncludes(front, "renderPagination('empty')", 'Onbid empty state pagination placement');
+requireIncludes(front, '총 ${esc(pageModel.totalCount.toLocaleString(\'ko-KR\'))}건', 'Onbid total count display');
+requireIncludes(front, '이전 페이지', 'Onbid previous page button label');
+requireIncludes(front, '다음 페이지', 'Onbid next page button label');
+requireIncludes(style, '.v2-onbid-pagination {', 'Onbid pagination styles');
+requireIncludes(style, '.v2-onbid-page-meta {', 'Onbid pagination meta styles');
+requireIncludes(style, '.v2-onbid-page-actions {', 'Onbid pagination action styles');
+requireIncludes(style, 'body .v2-onbid-pagination {', 'Onbid mobile pagination styles');
 
 const panelStart = front.indexOf('function renderPanel()');
 const panelEnd = front.indexOf('function syncTab()', panelStart);

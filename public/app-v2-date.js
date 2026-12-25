@@ -124,6 +124,10 @@
   function userMessageFromError(errorText) {
     const text = clean(errorText);
     if (!text) return '매각기일 목록을 불러오지 못했습니다. 법원명과 기간을 확인해 주세요.';
+    if (/일시 차단|ipcheck=false|ipcheck/i.test(text)) {
+      return '대법원 경매정보 사이트가 자동 조회를 일시 차단했습니다(ipcheck=false). 약 1시간 후 다시 시도하거나, 물건검색 탭의 PDF·텍스트 분석으로 이어가세요.';
+    }
+    if (/시간 초과|timeout/i.test(text)) return '매각기일 목록 응답이 늦습니다. 잠시 후 다시 조회하세요.';
     if (text.includes('현재 지원 범위')) return text;
     if (text.includes('지원하지 않는 법원명')) return '선택한 법원의 매각기일 목록을 조회하지 못했습니다. 법원명과 기간을 확인해 주세요.';
     if (text.includes('검증 가능한 매각기일 목록 데이터가 없습니다')) return '해당 조건에서 검증 가능한 매각기일 목록을 찾지 못했습니다. 기간을 넓히거나 조건을 바꿔 주세요.';

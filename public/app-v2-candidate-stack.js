@@ -280,8 +280,8 @@
                   <td>${esc(item.caseNo || '-')}</td>
                   <td>${esc(item.saleDate || '-')}</td>
                   <td>${esc(item.usage || '-')}</td>
-                  <td>${esc(item.minBid || '-')}</td>
-                  <td>${esc(item.appraisal || '-')}</td>
+                  <td>${esc(formatWon(item.minBid))}</td>
+                  <td>${esc(formatWon(item.appraisal))}</td>
                   <td>${percent(discountRate(item))}</td>
                   <td>${esc(item.failCount || '-')}</td>
                   <td>${esc(memo || '-')}</td>

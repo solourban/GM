@@ -238,7 +238,9 @@ function objectToItem(item, requestedCourt, requestedCourtCode) {
     decision: score.decision,
     reasons: score.reasons,
     invalid: !caseNo || !courtOk,
-    invalidReason: !caseNo ? '사건번호 인식 실패' : `법원 검증 실패(rawCourt=${rawCourt || '-'}, code=${itemCourtCode(item) || '-'}, requested=${requestedCourtCode || '-'})`,
+    invalidReason: !caseNo
+      ? '사건번호 인식 실패'
+      : (courtOk ? '' : `법원 검증 실패(rawCourt=${rawCourt || '-'}, code=${itemCourtCode(item) || '-'}, requested=${requestedCourtCode || '-'})`),
     source: 'json',
   };
 }

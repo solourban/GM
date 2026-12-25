@@ -188,7 +188,7 @@
             <div class="v2-mobile-item-grid">
               <span><small>용도</small><b>${esc(propertyTypes()?.usageOf(item) || item.usage || '-')}</b></span>
               <span><small>가격비율</small><b>${percent(discountRate(item))}</b></span>
-              <span><small>최저가</small><b>${esc(item.minBid || formatWon(item.minBid))}</b></span>
+              <span><small>최저가</small><b>${esc(formatWon(item.minBid))}</b></span>
               <span><small>유찰</small><b>${failCount(item) || '-'}</b></span>
               <span><small>권리</small><b>${statusLabel(hasRightsCheck(item))}</b></span>
               <span><small>시세</small><b>${statusLabel(hasPriceCheck(item))}</b></span>
@@ -234,7 +234,7 @@
                   <td>${score}</td>
                   <td>${esc(propertyTypes()?.usageOf(item) || item.usage || '-')}</td>
                   <td>${esc(item.saleDate || '-')}</td>
-                  <td>${esc(item.minBid || formatWon(item.minBid))}<br><small>${esc(item.appraisal || formatWon(item.appraisal))}</small></td>
+                  <td>${esc(formatWon(item.minBid))}<br><small>${esc(formatWon(item.appraisal))}</small></td>
                   <td>${percent(discountRate(item))}</td>
                   <td>${failCount(item) || '-'}</td>
                   <td>${clean(loadMemo(item)) ? '있음' : '없음'}</td>
