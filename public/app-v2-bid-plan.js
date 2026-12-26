@@ -1,9 +1,18 @@
 (() => {
   const STORAGE_PREFIX = 'auction-note:v2.2:bid-plan:';
+  const TRADE_STORAGE_KEY = 'auction-note:v2:molit-trades';
+  const LEGACY_ACQUISITION_TAX_RATE = 1.1;
+  const BASIC_DEDUCTION_CAP = 2_500_000;
+  const SHORT_TERM_RATE = Object.freeze({ UNDER_1Y: 50, ONE_TO_TWO_Y: 40, LONG: 0 });
+
   const FIELD_DEFAULTS = Object.freeze({
     plannedBid: '',
     expectedSalePrice: '',
-    acquisitionTaxRate: '1.1',
+    acquisitionTaxRate: '',
+    propertyKind: 'auto',
+    targetSalePrice: '',
+    targetRoi: '20',
+    targetProfit: '',
     registryCost: '0',
     legalFee: '0',
     unpaidManagementFee: '0',
@@ -91,6 +100,91 @@
     return { rate: 45, deduction: 65_940_000, label: '10억원 초과' };
   }
 
+  // 보유기간(개월)에 따른 양도세 적용 구간. 1년 미만 50%, 1~2년 미만 40%, 2년 이상 누진세율.
+  function holdingTaxRule(months) {
+    const m = Number(months || 0);
+    if (m > 0 && m < 12) return { bucket: 'under_1y', rate: SHORT_TERM_RATE.UNDER_1Y, label: '단기 1년 미만 50%', isShortTerm: true };
+    if (m >= 12 && m < 24) return { bucket: 'one_to_two_y', rate: SHORT_TERM_RATE.ONE_TO_TWO_Y, label: '단기 1~2년 40%', isShortTerm: true };
+    return { bucket: 'long', rate: SHORT_TERM_RATE.LONG, label: '2년 이상 누진세율(6~45%+누진공제)', isShortTerm: false };
+  }
+
+  // 물건종별(주택 / 토지·상가 등 비주거) 추정. 확실하지 않으면 unknown을 돌려 기본 1.1%를 유지한다.
+  function detectPropertyKind(report) {
+    const basic = report?.basic || {};
+    const tokens = [];
+    if (basic['물건종별']) tokens.push(String(basic['물건종별']));
+    const objects = Array.isArray(report?.objects)
+      ? report.objects
+      : (Array.isArray(report?.raw?.objects) ? report.raw.objects : []);
+    objects.forEach((obj) => {
+      if (!obj || typeof obj !== 'object') return;
+      ['mclDspslGdsLstUsgCd', 'sclDspslGdsLstUsgCd', 'lclDspslGdsLstUsgCd'].forEach((key) => {
+        if (obj[key]) tokens.push(String(obj[key]));
+      });
+      ['dspslUsgNm', '물건종별', 'usage'].forEach((key) => {
+        if (obj[key]) tokens.push(String(obj[key]));
+      });
+    });
+    if (report?.propertyKind) tokens.push(String(report.propertyKind));
+    if (report?.usage) tokens.push(String(report.usage));
+
+    const housingCodes = new Set(['20100', '20104', '20105', '20106']);
+    const nonHousingCodes = new Set(['20200', '20300', '20400']);
+    let housing = false;
+    let nonHousing = false;
+    for (const rawToken of tokens) {
+      const token = clean(rawToken);
+      if (!token) continue;
+      if (/^\d{5}$/.test(token)) {
+        if (housingCodes.has(token)) housing = true;
+        else if (nonHousingCodes.has(token)) nonHousing = true;
+        continue;
+      }
+      if (/상업용건물|상가|상업|근린생활|사무실|공장|창고|주유소|오피스텔|숙박|교육연구|종교|박물관|문화|토지|대지|임야|과수원|목장|전$|답$/.test(token)) nonHousing = true;
+      else if (/아파트|다세대|연립|단독|다가구|주거|주택|빌라|맨션/.test(token)) housing = true;
+    }
+    if (housing && !nonHousing) return 'housing';
+    if (nonHousing && !housing) return 'non_housing';
+    return 'unknown';
+  }
+
+  // 취득세율 자동 제안(취득세 + 지방교육세 등 부대세 포함 총 부담률).
+  // 주택: 6억 이하 1.1%, 6~9억 슬라이딩(취득세 1~3% + 지방교육세 10%), 9억 초과 3.3%
+  // 비주거(토지·상가 등): 4.6%
+  function acquisitionTaxSuggestion(kind, price) {
+    const p = Number(price || 0);
+    if (kind === 'housing') {
+      if (p <= 0 || p <= 600_000_000) return { rate: 1.1, label: '주택 6억 이하 1.1%' };
+      if (p <= 900_000_000) {
+        const baseRate = 1 + ((p - 600_000_000) / 300_000_000) * 2;
+        const rate = Math.round(baseRate * 1.1 * 1000) / 1000;
+        return { rate, label: `주택 6~9억 구간 ${rate.toFixed(2)}%` };
+      }
+      return { rate: 3.3, label: '주택 9억 초과 3.3%' };
+    }
+    if (kind === 'non_housing') return { rate: 4.6, label: '토지·상가·비주거 4.6%' };
+    return { rate: null, label: '' };
+  }
+
+  function acquisitionTaxNoteFor(kind, suggestion, hasManual) {
+    const prefix = hasManual ? '취득세율을 직접 입력했습니다. ' : '';
+    if (kind === 'housing') {
+      if (suggestion.rate > 3) return `${prefix}주택 9억 초과 3.3%(취득세 3%+지방교육세 0.3%). 전용 85㎡ 초과 주택은 농어촌특별세 0.2%가 추가될 수 있습니다(자동 미반영).`;
+      if (suggestion.rate > 1.1) return `${prefix}주택 6~9억 구간은 취득세율이 1~3%로 슬라이딩 적용됩니다(지방교육세 10% 포함). 전용 85㎡ 초과 시 농어촌특별세 0.2% 추가 여부를 확인하세요(자동 미반영).`;
+      return `${prefix}주택 6억 이하 1.1%(취득세 1%+지방교육세 0.1%). 전용 85㎡ 초과 주택의 농어촌특별세 등 추가 여부는 세무 확인이 필요합니다.`;
+    }
+    if (kind === 'non_housing') {
+      return `${prefix}토지·상가 등 비주거 4.6%(취득세 4%+지방교육세 0.4%+농어촌특별세 0.2%). 오피스텔·법인·조정지역은 세율이 달라질 수 있습니다.`;
+    }
+    return `${prefix}물건종별을 확인하지 못해 기본 1.1%를 적용했습니다. 주택/비주거 여부에 따라 취득세율이 크게 달라집니다. 전용 85㎡ 초과 주택은 농어촌특별세 0.2%가 추가될 수 있습니다(자동 미반영).`;
+  }
+
+  function propertyKindLabel(kind) {
+    if (kind === 'housing') return '주택';
+    if (kind === 'non_housing') return '토지·상가(비주거)';
+    return '미확인';
+  }
+
   function caseKey(report) {
     const court = clean(report?.court || report?.raw?.court || '');
     const caseNo = clean(report?.case || report?.caseNo || '');
@@ -118,6 +212,12 @@
       if (!Object.prototype.hasOwnProperty.call(parsed, 'rentDeposit')) {
         if (clean(parsed.sellBrokerageFee) === '0') parsed.sellBrokerageFee = '';
         if (clean(parsed.incomeTaxRate) === '0') parsed.incomeTaxRate = '';
+      }
+      // 구버전 저장값: 새 자동 제안 필드가 없고 취득세율이 옛 기본값 1.1이면 자동 제안으로 이관한다.
+      if (!Object.prototype.hasOwnProperty.call(parsed, 'propertyKind')
+        && !Object.prototype.hasOwnProperty.call(parsed, 'targetRoi')
+        && clean(parsed.acquisitionTaxRate) === '1.1') {
+        parsed.acquisitionTaxRate = '';
       }
       return normalizePlan(parsed);
     } catch (_) {
@@ -164,6 +264,26 @@
     };
   }
 
+  // 실거래가(국토부) 동일 단지·건물 후보가 있으면 평균 실거래가를 목표 매도가 제안으로 쓴다.
+  function readTradeSuggestion() {
+    try {
+      if (typeof sessionStorage === 'undefined') return null;
+      const raw = sessionStorage.getItem(TRADE_STORAGE_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      const comparable = Boolean(parsed?.tradeScope?.priceComparable || parsed?.comparison?.priceComparable);
+      const avgWon = Number(parsed?.comparison?.avgTradeWon || (Number(parsed?.stats?.avgPrice || 0) * 10000));
+      if (!comparable || !(avgWon > 0)) return null;
+      return {
+        avgWon: Math.round(avgWon),
+        label: clean(parsed?.tradeScope?.label || parsed?.comparison?.scopeLabel || '동일 단지·건물 후보'),
+        count: Number(parsed?.stats?.count || parsed?.count || 0),
+      };
+    } catch (_) {
+      return null;
+    }
+  }
+
   function messageForSnapshot(snapshot) {
     if (!snapshot.plannedBid) return '입찰가와 예상 매도가를 입력하면 필요 현금과 세후수익을 계산합니다.';
     if (snapshot.minBid && snapshot.plannedBid < snapshot.minBid) {
@@ -184,12 +304,30 @@
     return '입력값 기준의 참고 계산입니다. 세금과 비용은 실제 조건에 맞게 조정하세요.';
   }
 
-  function computePlan(planInput, report) {
+  // 순방향 계산(입찰가 → 세후수익·수익률). 최대 응찰가 역산은 이 함수를 반복 호출해 이진탐색한다.
+  function computeCoreSnapshot(planInput, report) {
     const plan = normalizePlan(planInput);
     const base = reportNumbers(report);
     const plannedBid = numberValue(plan.plannedBid);
     const expectedSalePrice = numberValue(plan.expectedSalePrice);
-    const acquisitionTaxRate = numberValue(plan.acquisitionTaxRate);
+
+    // 취득세율: 물건종별·가격구간 자동 제안, 직접 입력 시 오버라이드
+    const kindSetting = ['auto', 'housing', 'non_housing'].includes(plan.propertyKind) ? plan.propertyKind : 'auto';
+    const detectedKind = detectPropertyKind(report);
+    const propertyKind = kindSetting === 'auto' ? detectedKind : kindSetting;
+    const suggestion = acquisitionTaxSuggestion(propertyKind, plannedBid);
+    const hasManualAcquisitionTaxRate = manualValuePresent(plan.acquisitionTaxRate);
+    const acquisitionTaxRate = hasManualAcquisitionTaxRate
+      ? numberValue(plan.acquisitionTaxRate)
+      : (suggestion.rate != null ? suggestion.rate : LEGACY_ACQUISITION_TAX_RATE);
+    const acquisitionTaxRateSource = hasManualAcquisitionTaxRate
+      ? '직접 입력'
+      : (suggestion.rate != null ? '자동 제안' : '기본 1.1%');
+    const acquisitionTaxRateLabel = hasManualAcquisitionTaxRate
+      ? '직접 입력'
+      : (suggestion.label || '물건종별 미확인 기본 1.1%');
+    const acquisitionTaxNote = acquisitionTaxNoteFor(propertyKind, suggestion.rate != null ? suggestion : { rate: acquisitionTaxRate }, hasManualAcquisitionTaxRate);
+
     const acquisitionTax = Math.round(plannedBid * acquisitionTaxRate / 100);
     const registryCost = Math.round(numberValue(plan.registryCost));
     const legalFee = Math.round(numberValue(plan.legalFee));
@@ -217,6 +355,7 @@
     const sellBrokerageFee = hasManualBrokerageFee ? Math.round(numberValue(plan.sellBrokerageFee)) : autoSellBrokerageFee;
     const localIncomeTaxRate = numberValue(plan.localIncomeTaxRate);
     const bidDeposit = Math.round(plannedBid * base.bidDepositRate / 100);
+
     const totalAcquisitionCost = plannedBid
       + acquisitionTax
       + registryCost
@@ -228,7 +367,10 @@
       + prepaymentPenalty;
     const totalBurden = totalAcquisitionCost + base.inheritedTotal;
     const requiredCash = Math.max(0, totalBurden - loanAmount);
-    const preTaxProfit = expectedSalePrice ? expectedSalePrice - plannedBid : 0;
+
+    // 양도세 취득가액 = 낙찰가 + 인수금액(대항력 임차인 미배당 보증금 등 인수 권리)
+    const capitalGainAcquisitionPrice = plannedBid + base.inheritedTotal;
+    const preTaxProfit = expectedSalePrice ? expectedSalePrice - capitalGainAcquisitionPrice : 0;
     const deductibleCost = acquisitionTax
       + registryCost
       + legalFee
@@ -238,11 +380,28 @@
       + holdingInterest
       + prepaymentPenalty
       + sellBrokerageFee;
-    const taxableBase = expectedSalePrice ? Math.max(0, preTaxProfit - deductibleCost) : 0;
+    const gainBeforeDeduction = expectedSalePrice ? preTaxProfit - deductibleCost : 0;
+    const basicDeduction = expectedSalePrice ? Math.min(BASIC_DEDUCTION_CAP, Math.max(0, gainBeforeDeduction)) : 0;
+    const taxableBase = expectedSalePrice ? Math.max(0, gainBeforeDeduction - basicDeduction) : 0;
     const taxBracket = taxBracketForBase(taxableBase);
+    const holdingRule = holdingTaxRule(holdingMonths);
     const hasManualIncomeTaxRate = manualValuePresent(plan.incomeTaxRate);
-    const incomeTaxRate = hasManualIncomeTaxRate ? numberValue(plan.incomeTaxRate) : taxBracket.rate;
-    const incomeTaxDeduction = hasManualIncomeTaxRate ? 0 : taxBracket.deduction;
+    let incomeTaxRate;
+    let incomeTaxDeduction;
+    let taxBracketLabel;
+    if (hasManualIncomeTaxRate) {
+      incomeTaxRate = numberValue(plan.incomeTaxRate);
+      incomeTaxDeduction = 0;
+      taxBracketLabel = '직접 입력';
+    } else if (holdingRule.isShortTerm) {
+      incomeTaxRate = holdingRule.rate;
+      incomeTaxDeduction = 0;
+      taxBracketLabel = holdingRule.label;
+    } else {
+      incomeTaxRate = taxBracket.rate;
+      incomeTaxDeduction = taxBracket.deduction;
+      taxBracketLabel = taxBracket.label;
+    }
     const incomeTaxBeforeDeduction = Math.round(taxableBase * incomeTaxRate / 100);
     const incomeTax = Math.max(0, incomeTaxBeforeDeduction - incomeTaxDeduction);
     const localIncomeTax = Math.round(incomeTax * localIncomeTaxRate / 100);
@@ -260,12 +419,33 @@
     const roi = requiredCash ? (afterTaxProfit / requiredCash) * 100 : 0;
     const minBidRate = base.minBid ? (plannedBid / base.minBid) * 100 : 0;
     const appraisedRate = base.appraisedValue ? (plannedBid / base.appraisedValue) * 100 : 0;
-    const snapshot = {
+
+    const taxAssumptionNotes = [
+      '기본공제 연 250만 원 1회 적용(같은 해 다른 양도소득이 없다는 가정).',
+      hasManualIncomeTaxRate
+        ? `양도세율은 직접 입력한 ${incomeTaxRate}%를 적용했습니다(누진공제 없음).`
+        : (holdingRule.isShortTerm
+          ? `${holdingRule.label} 단기세율을 적용했습니다(누진공제 없음).`
+          : '보유 2년 이상: 누진세율(6~45%+누진공제)을 적용했습니다. 장기보유특별공제·다주택 중과는 미반영입니다.'),
+      `양도세 지방소득세는 계산된 소득세의 ${localIncomeTaxRate}%로 반영했습니다.`,
+      '취득가액은 낙찰가 + 인수금액을 합산했고, 필요경비에는 취득세·등기·법무·수리·명도·보유이자·중도상환수수료·중개수수료를 반영했습니다.',
+      '실제 세금은 주택 수, 조정지역, 장기보유특별공제, 필요경비 인정 범위에 따라 달라질 수 있으므로 세무 확인이 필요합니다.',
+    ];
+
+    return {
       ...base,
       plan,
       plannedBid,
       expectedSalePrice,
+      propertyKind,
+      propertyKindSetting: kindSetting,
+      propertyKindSource: kindSetting === 'auto' ? `물건종별 자동(${propertyKindLabel(propertyKind)})` : '직접 선택',
+      propertyKindLabel: propertyKindLabel(propertyKind),
+      hasManualAcquisitionTaxRate,
       acquisitionTaxRate,
+      acquisitionTaxRateSource,
+      acquisitionTaxRateLabel,
+      acquisitionTaxNote,
       acquisitionTax,
       registryCost,
       legalFee,
@@ -294,14 +474,20 @@
       incomeTaxRate,
       incomeTaxDeduction,
       incomeTaxBeforeDeduction,
-      taxBracketLabel: taxBracket.label,
+      taxBracketLabel,
+      holdingRule: holdingRule.bucket,
+      holdingRuleLabel: holdingRule.label,
+      shortTermRate: holdingRule.isShortTerm ? holdingRule.rate : 0,
       localIncomeTaxRate,
       bidDeposit,
       totalAcquisitionCost,
       totalBurden,
       requiredCash,
+      capitalGainAcquisitionPrice,
       preTaxProfit,
       deductibleCost,
+      gainBeforeDeduction,
+      basicDeduction,
       taxableBase,
       incomeTax,
       localIncomeTax,
@@ -319,7 +505,153 @@
       roi,
       minBidRate,
       appraisedRate,
+      taxAssumptionNotes,
     };
+  }
+
+  // 목표 매도가와 목표 세후 수익률(또는 최소 세후 순수익)을 만족하는 최대 응찰가를 이진탐색으로 역산한다.
+  function solveMaxBid(plan, report, salePrice, target) {
+    const sale = Math.max(0, Math.round(Number(salePrice) || 0));
+    const evaluate = (bid) => computeCoreSnapshot({
+      ...plan,
+      plannedBid: String(Math.max(0, Math.round(bid))),
+      expectedSalePrice: String(sale),
+    }, report);
+    const meets = (snapshot) => {
+      if (target.criterion === 'profit') return snapshot.afterTaxProfit >= target.profit;
+      if (snapshot.requiredCash <= 0) return snapshot.afterTaxProfit >= 0;
+      return snapshot.afterTaxProfit >= (target.roi / 100) * snapshot.requiredCash;
+    };
+    const summarize = (snapshot) => ({
+      afterTaxProfit: snapshot.afterTaxProfit,
+      roi: snapshot.roi,
+      requiredCash: snapshot.requiredCash,
+      acquisitionTax: snapshot.acquisitionTax,
+      totalTax: snapshot.totalTax,
+      totalCost: snapshot.totalCost,
+    });
+
+    const atZero = evaluate(0);
+    if (!meets(atZero)) {
+      return {
+        feasible: false,
+        amount: 0,
+        salePrice: sale,
+        criterion: target.criterion,
+        targetRoi: target.roi,
+        targetProfit: target.profit,
+        ...summarize(atZero),
+      };
+    }
+    const atUpper = evaluate(sale);
+    let amount;
+    let snapshot;
+    if (meets(atUpper)) {
+      amount = sale;
+      snapshot = atUpper;
+    } else {
+      let low = 0;
+      let high = sale;
+      while (low < high) {
+        const mid = Math.ceil((low + high) / 2);
+        if (meets(evaluate(mid))) low = mid;
+        else high = mid - 1;
+      }
+      amount = low;
+      snapshot = evaluate(low);
+    }
+    return {
+      feasible: true,
+      amount,
+      salePrice: sale,
+      criterion: target.criterion,
+      targetRoi: target.roi,
+      targetProfit: target.profit,
+      ...summarize(snapshot),
+    };
+  }
+
+  // 현재 입찰가에서 세후수익이 0이 되는 최소 매도가(세금·중개수수료 변동 반영)를 이진탐색으로 구한다.
+  function solveBreakEvenSalePrice(plan, report) {
+    const plannedBid = numberValue(plan.plannedBid);
+    if (!plannedBid) return null;
+    const evaluate = (salePrice) => computeCoreSnapshot({
+      ...plan,
+      expectedSalePrice: String(Math.max(1, Math.round(salePrice))),
+    }, report);
+    const meets = (salePrice) => evaluate(salePrice).afterTaxProfit >= 0;
+    const baseSnapshot = computeCoreSnapshot(plan, report);
+    let high = Math.max(1, Math.round((baseSnapshot.totalBurden + baseSnapshot.plannedBid) * 2));
+    let tries = 0;
+    while (!meets(high) && tries < 10) {
+      high *= 2;
+      tries += 1;
+    }
+    if (!meets(high)) return null;
+    let low = 1;
+    while (low < high) {
+      const mid = Math.floor((low + high) / 2);
+      if (meets(mid)) high = mid;
+      else low = mid + 1;
+    }
+    return low;
+  }
+
+  function resolveTarget(plan) {
+    const targetProfit = numberValue(plan.targetProfit);
+    if (targetProfit > 0) return { criterion: 'profit', profit: targetProfit, roi: 0 };
+    const roi = clean(plan.targetRoi) === '' ? 20 : numberValue(plan.targetRoi);
+    return { criterion: 'roi', profit: 0, roi };
+  }
+
+  function effectiveTargetSalePrice(plan, expectedSalePrice, tradeSuggestion) {
+    const explicit = numberValue(plan.targetSalePrice);
+    if (explicit > 0) return { price: explicit, source: '목표 매도가' };
+    if (expectedSalePrice > 0) return { price: expectedSalePrice, source: '예상 매도가' };
+    if (tradeSuggestion?.avgWon > 0) return { price: tradeSuggestion.avgWon, source: '동일 단지 실거래 평균' };
+    return { price: 0, source: '없음' };
+  }
+
+  function maxBidMessage(maxBid, targetSalePrice, source) {
+    if (!maxBid) return '목표 매도가(또는 예상 매도가)를 입력하면 최대 응찰가를 역산합니다.';
+    if (!maxBid.feasible) {
+      return '응찰가 0원에서도 목표 수익에 못 미칩니다. 매도가·수수료·인수금액·보유비용을 다시 점검하세요.';
+    }
+    const criterionText = maxBid.criterion === 'profit'
+      ? `최소 세후 순수익 ${won(maxBid.targetProfit)}`
+      : `세후 수익률 ${Number(maxBid.targetRoi).toFixed(1)}%`;
+    return `${source} ${won(targetSalePrice)} 기준 · ${criterionText}를 만족하는 최대 응찰가는 ${won(maxBid.amount)}입니다.`;
+  }
+
+  function computePlan(planInput, report) {
+    const snapshot = computeCoreSnapshot(planInput, report);
+    const plan = snapshot.plan;
+    const tradeSuggestion = readTradeSuggestion();
+    const targetSale = effectiveTargetSalePrice(plan, snapshot.expectedSalePrice, tradeSuggestion);
+    const target = resolveTarget(plan);
+    let maxBid = null;
+    if (targetSale.price > 0) {
+      maxBid = solveMaxBid(plan, report, targetSale.price, target);
+      maxBid.message = maxBidMessage(maxBid, targetSale.price, targetSale.source);
+    }
+    let breakEvenBid = null;
+    if (targetSale.price > 0 && snapshot.plannedBid) {
+      const breakEven = solveMaxBid(plan, report, targetSale.price, { criterion: 'profit', profit: 0, roi: 0 });
+      breakEvenBid = breakEven.feasible ? breakEven.amount : null;
+    }
+    const breakEvenSalePriceSolved = solveBreakEvenSalePrice(plan, report);
+
+    snapshot.tradeSuggestion = tradeSuggestion
+      ? { available: true, avgWon: tradeSuggestion.avgWon, label: tradeSuggestion.label, count: tradeSuggestion.count }
+      : { available: false, avgWon: 0, label: '', count: 0 };
+    snapshot.targetSalePrice = targetSale.price;
+    snapshot.targetSalePriceSource = targetSale.source;
+    snapshot.targetRoi = target.roi;
+    snapshot.targetProfit = target.profit;
+    snapshot.maxBid = maxBid;
+    snapshot.maxBidAmount = maxBid ? maxBid.amount : 0;
+    snapshot.breakEvenBid = breakEvenBid;
+    snapshot.breakEvenSalePriceSolved = breakEvenSalePriceSolved;
     snapshot.message = messageForSnapshot(snapshot);
     return snapshot;
   }
@@ -330,6 +662,18 @@
       <label class="v2-field">
         <span>${esc(label)}</span>
         <input id="${esc(id)}" class="v2-input" inputmode="numeric" data-bid-plan-field="${esc(key)}" placeholder="${esc(placeholder)}">
+      </label>
+    `;
+  }
+
+  function selectHtml(key, label, options) {
+    const id = `v2BidPlan_${key}`;
+    return `
+      <label class="v2-field">
+        <span>${esc(label)}</span>
+        <select id="${esc(id)}" class="v2-input" data-bid-plan-field="${esc(key)}">
+          ${options.map(([value, text]) => `<option value="${esc(value)}">${esc(text)}</option>`).join('')}
+        </select>
       </label>
     `;
   }
@@ -354,6 +698,10 @@
 
     setText(card, 'deposit', won(snapshot.bidDeposit));
     setText(card, 'acquisitionTax', won(snapshot.acquisitionTax));
+    setText(card, 'acquisitionTaxRateApplied', `${snapshot.acquisitionTaxRate}%`);
+    setText(card, 'acquisitionTaxRateSource', `${snapshot.acquisitionTaxRateLabel} · ${snapshot.acquisitionTaxRateSource}`);
+    setText(card, 'propertyKindSource', snapshot.propertyKindSource);
+    setText(card, 'acquisitionTaxNote', snapshot.acquisitionTaxNote);
     setText(card, 'registryCost', won(snapshot.registryCost));
     setText(card, 'legalFee', won(snapshot.legalFee));
     setText(card, 'unpaidManagementFee', won(snapshot.unpaidManagementFee));
@@ -373,20 +721,25 @@
     setText(card, 'prepaymentPenalty', won(snapshot.prepaymentPenalty));
     setText(card, 'totalAcquisitionCost', won(snapshot.totalAcquisitionCost));
     setText(card, 'requiredCash', won(snapshot.requiredCash));
-    setText(card, 'taxableBase', won(snapshot.taxableBase));
+    setText(card, 'capitalGainAcquisitionPrice', won(snapshot.capitalGainAcquisitionPrice));
     setText(card, 'preTaxProfit', snapshot.expectedSalePrice ? won(snapshot.preTaxProfit) : '-');
     setText(card, 'deductibleCost', won(snapshot.deductibleCost));
+    setText(card, 'gainBeforeDeduction', snapshot.expectedSalePrice ? won(snapshot.gainBeforeDeduction) : '-');
+    setText(card, 'basicDeduction', won(snapshot.basicDeduction));
+    setText(card, 'taxableBase', won(snapshot.taxableBase));
     setText(card, 'sellBrokerageFee', won(snapshot.sellBrokerageFee));
     setText(card, 'sellBrokerageFeeSource', snapshot.hasManualBrokerageFee ? '직접 입력' : `자동 ${percent(snapshot.sellBrokerageFeeRate)}`);
     setText(card, 'incomeTaxRate', percent(snapshot.incomeTaxRate));
     setText(card, 'incomeTaxDeduction', won(snapshot.incomeTaxDeduction));
     setText(card, 'incomeTaxBracket', snapshot.hasManualIncomeTaxRate ? '직접 입력' : snapshot.taxBracketLabel);
+    setText(card, 'holdingRuleLabel', snapshot.hasManualIncomeTaxRate ? `직접 입력(보유 ${snapshot.holdingMonths}개월)` : snapshot.holdingRuleLabel);
     setText(card, 'incomeTax', won(snapshot.incomeTax));
     setText(card, 'localIncomeTax', won(snapshot.localIncomeTax));
     setText(card, 'totalTax', won(snapshot.totalTax));
     setText(card, 'totalCost', won(snapshot.totalCost));
     setText(card, 'afterTaxProfit', snapshot.expectedSalePrice ? won(snapshot.afterTaxProfit) : '-');
     setText(card, 'breakEvenSalePrice', snapshot.expectedSalePrice ? won(snapshot.breakEvenSalePrice) : '-');
+    setText(card, 'breakEvenSalePriceSolved', snapshot.breakEvenSalePriceSolved ? won(snapshot.breakEvenSalePriceSolved) : '-');
     setText(card, 'holdingMonthlyCost', won(snapshot.holdingMonthlyCost));
     setText(card, 'monthlyRentNet', snapshot.monthlyRent ? won(snapshot.monthlyRentNet) : '-');
     setText(card, 'annualRentNet', snapshot.monthlyRent ? won(snapshot.annualRentNet) : '-');
@@ -394,6 +747,32 @@
     setText(card, 'rentYield', snapshot.monthlyRent && snapshot.rentNetInvestment ? percent(snapshot.rentYield) : '-');
     setText(card, 'roi', snapshot.expectedSalePrice && snapshot.requiredCash ? percent(snapshot.roi) : '-');
     setText(card, 'message', snapshot.message);
+
+    const maxBid = snapshot.maxBid;
+    setText(card, 'maxBidAmount', maxBid && maxBid.feasible ? won(maxBid.amount) : (maxBid ? '목표 미달' : '-'));
+    setText(card, 'maxBidCriterion', maxBid
+      ? (maxBid.criterion === 'profit' ? `최소 세후 순수익 ${won(maxBid.targetProfit)}` : `세후 수익률 ${Number(maxBid.targetRoi).toFixed(1)}%`)
+      : '-');
+    setText(card, 'maxBidSource', snapshot.targetSalePrice > 0 ? `${snapshot.targetSalePriceSource} ${won(snapshot.targetSalePrice)}` : '목표 매도가 없음');
+    setText(card, 'maxBidResultProfit', maxBid ? won(maxBid.afterTaxProfit) : '-');
+    setText(card, 'maxBidResultRoi', maxBid && maxBid.requiredCash ? percent(maxBid.roi) : '-');
+    setText(card, 'maxBidNote', maxBid ? maxBid.message : '목표 매도가(또는 예상 매도가)를 입력하면 최대 응찰가를 역산합니다.');
+    setText(card, 'maxBidBreakEvenBid', snapshot.breakEvenBid != null ? won(snapshot.breakEvenBid) : '-');
+    setText(card, 'maxBidBreakEvenSalePrice', snapshot.breakEvenSalePriceSolved ? won(snapshot.breakEvenSalePriceSolved) : '-');
+
+    const notesEl = card.querySelector('.v2-bid-tax-notes');
+    if (notesEl) notesEl.innerHTML = (snapshot.taxAssumptionNotes || []).map((note) => `<li>${esc(note)}</li>`).join('');
+
+    const tradeButton = card.querySelector('[data-bid-suggest="trade"]');
+    if (tradeButton) {
+      if (snapshot.tradeSuggestion?.available) {
+        tradeButton.disabled = false;
+        tradeButton.textContent = `실거래 ${snapshot.tradeSuggestion.label} 평균 ${won(snapshot.tradeSuggestion.avgWon)} 반영`;
+      } else {
+        tradeButton.disabled = true;
+        tradeButton.textContent = '동일 단지·건물 실거래 후보 없음';
+      }
+    }
 
     document.dispatchEvent(new CustomEvent('auction:bid-plan-change', {
       detail: { caseKey: caseKey(report), snapshot },
@@ -405,13 +784,34 @@
     card.innerHTML = `
       <span class="v2-badge">입찰가 산정</span>
       <h3>입찰가·필요 현금 계산</h3>
-      <p class="v2-note">입찰가, 대출, 보유비용, 매도비용을 넣어 필요 현금과 세후수익을 참고 계산합니다.</p>
+      <p class="v2-note">입찰가, 대출, 보유비용, 매도비용을 넣어 필요 현금과 세후수익을 참고 계산합니다. 목표 매도가와 목표 수익을 넣으면 최대 응찰가를 역산합니다.</p>
       <div class="v2-form-block v2-bid-entry-block">
         <h4>입찰가</h4>
         <div class="v2-input-grid">
           ${inputHtml('plannedBid', '입찰 예정가', '예: 520,000,000')}
           ${inputHtml('expectedSalePrice', '예상 매도가', '예: 650,000,000')}
         </div>
+        <h4 style="margin-top:14px;">목표 기반 최대 응찰가 역산</h4>
+        <p class="v2-note">목표 매도가(비우면 예상 매도가·동일 단지 실거래 평균 사용)와 목표 세후 수익률(또는 최소 세후 순수익 금액)을 넣으면, 취득세·등기·수리·명도·이자·인수금·양도세를 모두 반영한 최대 진입 가능 금액을 이진탐색으로 계산합니다.</p>
+        <div class="v2-input-grid">
+          ${inputHtml('targetSalePrice', '목표 매도가', '비우면 예상 매도가 사용')}
+          ${inputHtml('targetRoi', '목표 세후 수익률(%)', '예: 20')}
+          ${inputHtml('targetProfit', '또는 최소 세후 순수익(원)', '비우면 수익률 기준')}
+        </div>
+        <div class="v2-cta-row v2-bid-target-actions">
+          <button type="button" class="v2-secondary-btn" data-bid-suggest="trade" disabled>동일 단지·건물 실거래 후보 없음</button>
+        </div>
+        <div class="v2-grid four v2-bid-target-results">
+          <div class="v2-info-box"><span>최대 응찰가(진입 가능)</span><strong data-bid-plan="maxBidAmount">-</strong></div>
+          <div class="v2-info-box"><span>목표 기준</span><strong data-bid-plan="maxBidCriterion">-</strong></div>
+          <div class="v2-info-box"><span>목표 매도가 기준</span><strong data-bid-plan="maxBidSource">-</strong></div>
+          <div class="v2-info-box"><span>최대 응찰가 기준 세후수익</span><strong data-bid-plan="maxBidResultProfit">-</strong><small data-bid-plan="maxBidResultRoi">-</small></div>
+        </div>
+        <div class="v2-grid four">
+          <div class="v2-info-box"><span>손익분기 응찰가</span><strong data-bid-plan="maxBidBreakEvenBid">-</strong></div>
+          <div class="v2-info-box"><span>손익분기 매도가(세금 반영)</span><strong data-bid-plan="maxBidBreakEvenSalePrice">-</strong></div>
+        </div>
+        <ul class="v2-list"><li data-bid-plan="maxBidNote">목표 매도가(또는 예상 매도가)를 입력하면 최대 응찰가를 역산합니다.</li></ul>
       </div>
       <div class="v2-form-block v2-bid-summary-block">
         <h4>핵심 계산 결과</h4>
@@ -433,14 +833,20 @@
         <p class="v2-note">기본값으로 먼저 계산하고, 실제 비용이나 대출 조건이 있으면 이 영역에서 조정하세요.</p>
         <h4>취득·보유 비용</h4>
         <div class="v2-input-grid">
-          ${inputHtml('acquisitionTaxRate', '취득세율+지방세율(%)', '예: 1.1')}
+          ${selectHtml('propertyKind', '물건종별(취득세율 자동 제안)', [['auto', '자동(물건종별 추정)'], ['housing', '주택'], ['non_housing', '토지·상가·비주거']])}
+          ${inputHtml('acquisitionTaxRate', '취득세율+지방세율(%)', '비우면 물건종별 자동 제안')}
           ${inputHtml('registryCost', '기타 등기비용', '예: 1,000,000')}
           ${inputHtml('legalFee', '법무비', '예: 800,000')}
           ${inputHtml('unpaidManagementFee', '미납관리비', '예: 2,000,000')}
           ${inputHtml('repairCost', '수리비', '예: 20,000,000')}
           ${inputHtml('evictionCost', '명도비', '예: 5,000,000')}
         </div>
-        <h4>대출·이자</h4>
+        <div class="v2-grid compact" style="margin-top:10px;">
+          <div class="v2-info"><div class="k">물건종별 판정</div><div class="v" data-bid-plan="propertyKindSource">-</div></div>
+          <div class="v2-info"><div class="k">적용 취득세율</div><div class="v"><span data-bid-plan="acquisitionTaxRateApplied">-</span> · <span data-bid-plan="acquisitionTaxRateSource">-</span></div></div>
+        </div>
+        <p class="v2-note" data-bid-plan="acquisitionTaxNote">-</p>
+        <h4 style="margin-top:14px;">대출·이자</h4>
         <div class="v2-input-grid">
           ${inputHtml('loanAmount', '대출금액', '비우면 참고 한도 반영')}
           ${inputHtml('appraisalLoanRate', '감정가 기준 대출률(%)', '예: 60')}
@@ -450,13 +856,14 @@
           ${inputHtml('holdingMonths', '보유기간(개월)', '예: 6')}
           ${inputHtml('prepaymentPenaltyRate', '중도상환수수료율(%)', '예: 1')}
         </div>
-        <h4>매도·세금</h4>
+        <h4 style="margin-top:14px;">매도·세금</h4>
         <div class="v2-input-grid">
           ${inputHtml('sellBrokerageFee', '매도 중개수수료', '비우면 매도가 기준 자동')}
-          ${inputHtml('incomeTaxRate', '양도세/소득세율(%)', '비우면 과세표준 구간 자동')}
+          ${inputHtml('incomeTaxRate', '양도세/소득세율(%)', '비우면 보유기간·과세표준 자동')}
           ${inputHtml('localIncomeTaxRate', '양도세 지방세율(%)', '예: 10')}
         </div>
-        <h4>월세 셋팅</h4>
+        <p class="v2-note">양도세 자동 계산: 보유 12개월 미만 50%, 12~24개월 미만 40%, 24개월 이상 누진세율(6~45%+누진공제) + 지방세 10% + 기본공제 250만 원. 양도세 취득가액에는 인수금액을 포함합니다.</p>
+        <h4 style="margin-top:14px;">월세 셋팅</h4>
         <div class="v2-input-grid">
           ${inputHtml('rentDeposit', '보증금', '예: 20,000,000')}
           ${inputHtml('monthlyRent', '월세', '예: 800,000')}
@@ -471,7 +878,7 @@
         <div class="v2-info-box"><span>세금 참고액</span><strong data-bid-plan="totalTax">0원</strong></div>
       </div>
       <div class="v2-grid four">
-        <div class="v2-info-box"><span>세전수익</span><strong data-bid-plan="preTaxProfit">-</strong></div>
+        <div class="v2-info-box"><span>세전수익(양도차익)</span><strong data-bid-plan="preTaxProfit">-</strong></div>
         <div class="v2-info-box"><span>비용처리금액</span><strong data-bid-plan="deductibleCost">0원</strong></div>
         <div class="v2-info-box"><span>손익분기 매도가</span><strong data-bid-plan="breakEvenSalePrice">-</strong></div>
         <div class="v2-info-box"><span>월평균 보유비용</span><strong data-bid-plan="holdingMonthlyCost">0원</strong></div>
@@ -497,6 +904,12 @@
           <div class="v2-info-box"><span>세율 구간</span><strong data-bid-plan="incomeTaxBracket">-</strong></div>
         </div>
         <div class="v2-grid four">
+          <div class="v2-info-box"><span>양도세 취득가액(낙찰가+인수)</span><strong data-bid-plan="capitalGainAcquisitionPrice">0원</strong></div>
+          <div class="v2-info-box"><span>양도차익(비용 차감 전)</span><strong data-bid-plan="gainBeforeDeduction">-</strong></div>
+          <div class="v2-info-box"><span>기본공제</span><strong data-bid-plan="basicDeduction">0원</strong></div>
+          <div class="v2-info-box"><span>보유기간 세율 구간</span><strong data-bid-plan="holdingRuleLabel">-</strong></div>
+        </div>
+        <div class="v2-grid four">
           <div class="v2-info-box"><span>감정가 기준 대출</span><strong data-bid-plan="appraisalLoanCap">0원</strong></div>
           <div class="v2-info-box"><span>낙찰가 기준 대출</span><strong data-bid-plan="bidLoanCap">0원</strong></div>
           <div class="v2-info-box"><span>방공제 금액</span><strong data-bid-plan="roomDeduction">0원</strong></div>
@@ -516,21 +929,39 @@
             <div class="v2-info-box"><span>월세 수익률</span><strong data-bid-plan="rentYield">-</strong></div>
           </div>
         </div>
+      </div>
       </details>
       <ul class="v2-list">
         <li data-bid-plan="message">입찰가와 예상 매도가를 입력하면 필요 현금과 세후수익을 계산합니다.</li>
         <li>대출 가능 여부는 LTV, DSR, 지역 규제, 신용, 소득, 주택 수에 따라 달라집니다. 금융기관 확인이 필요합니다.</li>
-        <li>매도 중개수수료와 양도세/소득세율은 비워두면 참고 계산기 기준으로 자동 산정합니다.</li>
+        <li>취득세율은 물건종별·가격구간으로 자동 제안하며 상세 입력에서 직접 바꿀 수 있습니다. 85㎡ 초과 주택 농어촌특별세 등은 별도 확인이 필요합니다.</li>
+        <li>매도 중개수수료와 양도세는 비워두면 참고 계산기 기준으로 자동 산정합니다(보유기간 단기세율·기본공제 250만 원 가정 포함).</li>
         <li>세금 계산은 참고용입니다. 실제 양도세·소득세·지방세는 세무 전문가 확인이 필요합니다.</li>
         <li>권리관계와 명도 가능성은 원본 서류와 현장 확인이 필요합니다.</li>
         <li>총 비용은 입찰가, 인수금액, 취득·보유·매도비용, 세금 참고액을 합산한 값입니다.</li>
       </ul>
+      <details class="v2-form-block">
+        <summary class="v2-bid-toggle">세금 계산 가정 보기</summary>
+        <ul class="v2-list v2-bid-tax-notes" data-bid-plan="taxAssumptionNotes"></ul>
+      </details>
     `;
 
     const plan = loadPlan(report);
     setInputValues(card, plan);
     card.querySelectorAll('[data-bid-plan-field]').forEach((input) => {
       input.addEventListener('input', () => updateCalculated(card, report));
+      if (input.tagName === 'SELECT') {
+        input.addEventListener('change', () => updateCalculated(card, report));
+      }
+    });
+    card.addEventListener('click', (event) => {
+      const suggest = event.target.closest?.('[data-bid-suggest="trade"]');
+      if (!suggest || suggest.disabled) return;
+      const trade = readTradeSuggestion();
+      if (!trade?.avgWon) return;
+      const targetInput = card.querySelector('#v2BidPlan_targetSalePrice');
+      if (targetInput) targetInput.value = String(trade.avgWon);
+      updateCalculated(card, report);
     });
   }
 
@@ -582,11 +1013,15 @@
   window.__auctionBidPlan = {
     STORAGE_PREFIX,
     FIELD_DEFAULTS,
+    BASIC_DEDUCTION_CAP,
     storageKey,
     loadPlan,
     savePlan,
     brokerageRateForSale,
     taxBracketForBase,
+    holdingTaxRule,
+    detectPropertyKind,
+    acquisitionTaxSuggestion,
     computePlan,
     currentSnapshot,
   };

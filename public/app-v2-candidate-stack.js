@@ -117,11 +117,29 @@
   }
 
   function candidateFromButton(button) {
+    const court = clean(button.dataset.dateSearchCourt || '');
     const row = button.closest('tr');
-    if (!row) return null;
+    if (!row) {
+      const card = button.closest('.v2-date-item-card');
+      if (!card) return null;
+      const grid = Array.from(card.querySelectorAll('.v2-date-item-grid b')).map((el) => clean(el.textContent));
+      return {
+        caseNo: clean(button.dataset.dateSearchCase || card.querySelector('h4')?.textContent || ''),
+        court,
+        saleDate: clean(card.querySelector('.v2-date-item-head strong')?.textContent || ''),
+        usage: grid[0] || '',
+        minBid: grid[1] || '',
+        appraisal: grid[2] || '',
+        discount: grid[3] || '',
+        failCount: '',
+        reason: clean(card.querySelector('.v2-date-item-reasons')?.textContent || ''),
+        source: '매각기일 추천',
+      };
+    }
     const cells = Array.from(row.children).map((cell) => clean(cell.textContent));
     return {
       caseNo: clean(button.dataset.dateSearchCase || cells[2]),
+      court,
       saleDate: cells[3] || '',
       usage: cells[4] || '',
       minBid: cells[5] || '',
@@ -218,12 +236,30 @@
     return { year, serial };
   }
 
+  function candidateCourtFor(caseNo) {
+    const key = stackKey(caseNo);
+    const match = loadStack().find((item) => stackKey(item.caseNo) === key);
+    return clean(match?.court || '');
+  }
+
   function fillSearchFromCandidate(caseNo) {
     const parsed = parseCaseNo(caseNo);
+    const court = candidateCourtFor(caseNo);
+    if (window.__auctionV2?.fillSearchForm) {
+      window.__auctionV2.fillSearchForm({
+        court,
+        year: parsed.year,
+        serial: parsed.serial,
+        message: '임시 비교 목록의 사건번호를 물건 검색 탭에 입력했습니다. 물건 기본정보 조회를 눌러 확인하세요.',
+      });
+      return;
+    }
     document.querySelector('[data-tab="search"]')?.click?.();
     window.setTimeout(() => {
+      const courtEl = document.getElementById('jiwonNmV2');
       const year = document.getElementById('saYearV2');
       const serial = document.getElementById('saSerV2');
+      if (courtEl && court) courtEl.value = court;
       if (year && parsed.year) year.value = parsed.year;
       if (serial && parsed.serial) {
         serial.value = parsed.serial;

@@ -8,6 +8,10 @@
   const TRADE_STORAGE_KEY = 'auction-note:v2:molit-trades';
   const FINAL_JUDGMENT_STORAGE_KEY = 'auction-note:v2:final-judgment';
   const clean = (value) => String(value ?? '').replace(/\s+/g, ' ').trim();
+  const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  // 카드가 주기적으로 다시 그려져도 복사 결과 문구가 사라지지 않도록 모듈 상태로 보관한다.
+  let copyStatusText = '';
+  let copyStatusCaseKey = '';
 
   function app() {
     return window.__auctionV2 || null;
@@ -562,26 +566,36 @@
       anchor.parentNode.insertBefore(card, anchor.nextSibling);
     }
 
+    const currentCaseKey = `${clean(report?.court || report?.raw?.court || '')}:${clean(report?.caseNo || report?.case || '')}`;
+    if (currentCaseKey !== copyStatusCaseKey) {
+      copyStatusCaseKey = currentCaseKey;
+      copyStatusText = '';
+    }
+
     card.innerHTML = `
       <span class="v2-badge">요약 복사</span>
       <h3>입찰 검토 요약 복사</h3>
       <p class="v2-note">현재 권리분석 결과를 메모장, 카톡, 노션 등에 붙여넣기 쉬운 형태로 복사합니다.</p>
       <div class="v2-actions">
         <button type="button" class="v2-btn primary" id="v2CopySummaryBtn">검토 요약 복사</button>
-        <span class="v2-note" id="v2CopySummaryStatus"></span>
+        <span class="v2-note" id="v2CopySummaryStatus">${esc(copyStatusText)}</span>
       </div>
     `;
 
     const button = card.querySelector('#v2CopySummaryBtn');
-    const status = card.querySelector('#v2CopySummaryStatus');
+    const initialStatus = card.querySelector('#v2CopySummaryStatus');
     button?.addEventListener('click', async () => {
       try {
         await copyText(buildSummaryText(report));
+        copyStatusText = '복사되었습니다.';
+        const status = document.getElementById('v2CopySummaryStatus') || initialStatus;
         if (status) status.textContent = '복사되었습니다.';
       } catch (_) {
+        copyStatusText = '복사에 실패했습니다. 브라우저 권한을 확인해주세요.';
+        const status = document.getElementById('v2CopySummaryStatus') || initialStatus;
         if (status) status.textContent = '복사에 실패했습니다. 브라우저 권한을 확인해주세요.';
       }
-    }, { once: true });
+    });
   }
 
   setInterval(upsertCopyCard, 700);

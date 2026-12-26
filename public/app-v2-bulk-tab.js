@@ -172,7 +172,10 @@
 
   function rowCaseNo(row) {
     const basic = row?.raw?.basic || {};
-    return clean(row?.raw?.caseNo || basic['사건번호'] || `${row?.year || ''}타경${row?.serial || ''}`);
+    const direct = clean(row?.raw?.caseNo || basic['사건번호']);
+    if (direct) return direct;
+    if (row?.year || row?.serial) return `${row?.year || ''}타경${row?.serial || ''}`;
+    return clean(row?.input || row?.error || '사건번호 확인 필요');
   }
 
   function candidateFromRow(row) {
@@ -368,7 +371,7 @@
 
     for (const item of items) {
       if (item.error) {
-        state.rows.push({ ok: false, court: item.court || '-', year: '', serial: '', error: item.error });
+        state.rows.push({ ok: false, court: item.court || '-', year: '', serial: '', input: item.raw || '', error: item.error });
         persistBulkState();
         upsert();
         continue;
@@ -383,7 +386,7 @@
         if (!res.ok || !data.ok) throw new Error(data.error || '조회 실패');
         state.rows.push({ ok: true, court: item.court, year: item.year, serial: item.serial, raw: data.raw, elapsed: data.elapsed || '' });
       } catch (error) {
-        state.rows.push({ ok: false, court: item.court, year: item.year, serial: item.serial, error: clean(error.message || String(error)) });
+        state.rows.push({ ok: false, court: item.court, year: item.year, serial: item.serial, input: item.raw || '', error: clean(error.message || String(error)) });
       }
       persistBulkState();
       upsert();
@@ -396,16 +399,28 @@
   }
 
   function openSingle(button) {
+    const court = clean(button.dataset.court || '');
+    const year = clean(button.dataset.year || '');
+    const serial = clean(button.dataset.serial || '');
+    if (window.__auctionV2?.fillSearchForm) {
+      window.__auctionV2.fillSearchForm({
+        court,
+        year,
+        serial,
+        message: '일괄조회 사건을 물건 검색 탭으로 옮겼습니다. 물건 기본정보 조회를 눌러 확인하세요.',
+      });
+      return;
+    }
     document.querySelector('[data-tab="search"]')?.click?.();
     setTimeout(() => {
-      const court = document.getElementById('jiwonNmV2');
-      const year = document.getElementById('saYearV2');
-      const serial = document.getElementById('saSerV2');
-      if (court && button.dataset.court) court.value = button.dataset.court;
-      if (year) year.value = button.dataset.year || '';
-      if (serial) {
-        serial.value = button.dataset.serial || '';
-        serial.focus();
+      const courtEl = document.getElementById('jiwonNmV2');
+      const yearEl = document.getElementById('saYearV2');
+      const serialEl = document.getElementById('saSerV2');
+      if (courtEl && court) courtEl.value = court;
+      if (yearEl) yearEl.value = year;
+      if (serialEl) {
+        serialEl.value = serial;
+        serialEl.focus();
       }
     }, 80);
   }
@@ -442,6 +457,9 @@
     if (clear && !clear.dataset.bound) {
       clear.dataset.bound = '1';
       clear.addEventListener('click', () => {
+        // upsert()가 DOM textarea 값을 state로 다시 읽어오므로 DOM도 함께 비운다.
+        const inputEl = document.getElementById('v2BulkCases');
+        if (inputEl) inputEl.value = '';
         state.rows = [];
         state.message = '';
         state.inputText = '';

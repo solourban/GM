@@ -138,6 +138,7 @@ app.use(express.static(PUBLIC_DIR));
 
 const { analyzeCase } = require('./analyzer');
 const { fetchCase, courtSupport, listCourts } = require('./crawler');
+const { fetchCaseDocuments } = require('./courtDocuments');
 const { findAuctionsByDate } = require('./dateRecommendations');
 const { listPublicDataSources, dataGovernanceSummary } = require('./dataGovernance');
 const { extractPdfText, MAX_PDF_BYTES } = require('./pdfExtractor');
@@ -1292,6 +1293,47 @@ app.post('/api/fetch', async (req, res) => {
         ],
       },
     }));
+  }
+});
+
+function validateCaseDocumentsInput(body) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return { error: '공고문 조회 요청 형식이 올바르지 않습니다.' };
+  const court = typeof body.court === 'string' ? body.court.trim() : '';
+  if (!court || court.length > 40) return { error: '법원명을 확인해주세요.' };
+  const csNoRaw = typeof body.csNo === 'string' ? body.csNo.replace(/\s+/g, '') : '';
+  const matched = csNoRaw.match(/^(\d{4})타경(\d{1,10})$/);
+  if (!matched) return { error: '사건번호는 2024타경12345 형식으로 입력해주세요.' };
+  const year = Number(matched[1]);
+  if (year < 1980 || year > new Date().getFullYear() + 3) return { error: '사건 연도를 확인해주세요.' };
+  const gdsSeqRaw = body.gdsSeq == null || body.gdsSeq === '' ? '1' : String(body.gdsSeq).trim();
+  if (!/^\d{1,3}$/.test(gdsSeqRaw)) return { error: '물건 순번이 올바르지 않습니다.' };
+  return { value: { court, csNo: `${matched[1]}타경${matched[2]}`, gdsSeq: gdsSeqRaw } };
+}
+
+app.post('/api/case-documents', async (req, res) => {
+  try {
+    const input = validateCaseDocumentsInput(req.body || {});
+    if (input.error) {
+      return res.status(400).json(errorBody(req, input.error, { reasonCode: 'INVALID_CASE_DOCUMENTS_INPUT' }));
+    }
+    const result = await fetchCaseDocuments(input.value);
+    if (!result.ok) {
+      const reasonCode = result.reasonCode || 'CASE_DOCUMENTS_FAILED';
+      const status = result.blocked ? 503 : reasonCode === 'COURT_NOT_SUPPORTED' ? 400 : 502;
+      return res.status(status).json(errorBody(req, result.error || '공고문 조회에 실패했습니다.', {
+        reasonCode,
+        blocked: Boolean(result.blocked),
+        retryAfterSeconds: result.retryAfterSeconds || null,
+        fallback: result.fallback || null,
+        links: result.links || null,
+        court: result.court || input.value.court,
+        caseNo: result.caseNo || input.value.csNo,
+      }));
+    }
+    return res.json({ ...result, requestId: req.requestId });
+  } catch (e) {
+    logException('case-documents', req, e);
+    return res.status(500).json(errorBody(req, '공고문 조회 중 오류가 발생했습니다.'));
   }
 });
 
