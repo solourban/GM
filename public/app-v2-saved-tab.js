@@ -195,7 +195,7 @@
             </div>
             <p class="v2-note">${esc(decision(item, score))}</p>
             <div class="v2-mobile-actions">
-              <button type="button" class="v2-small-btn" data-saved-tab-action="search" data-case-no="${esc(item.caseNo || '')}">조회하기</button>
+              <button type="button" class="v2-small-btn" data-saved-tab-action="search" data-case-no="${esc(item.caseNo || '')}" data-court="${esc(item.court || '')}">조회하기</button>
               <button type="button" class="v2-small-btn" data-saved-tab-action="remove" data-case-no="${esc(item.caseNo || '')}">삭제</button>
             </div>
           </article>
@@ -242,7 +242,7 @@
                   <td>${statusLabel(hasPriceCheck(item))}</td>
                   <td>${esc(decision(item, score))}</td>
                   <td>
-                    <button type="button" class="v2-small-btn" data-saved-tab-action="search" data-case-no="${esc(item.caseNo || '')}">조회하기</button>
+                    <button type="button" class="v2-small-btn" data-saved-tab-action="search" data-case-no="${esc(item.caseNo || '')}" data-court="${esc(item.court || '')}">조회하기</button>
                     <button type="button" class="v2-small-btn" data-saved-tab-action="remove" data-case-no="${esc(item.caseNo || '')}">삭제</button>
                   </td>
                 </tr>
@@ -284,12 +284,30 @@
     render();
   }
 
-  function searchCandidate(caseNo) {
+  function savedCourtFor(caseNo) {
+    const key = compact(caseNo);
+    const match = loadSavedCandidates().find((item) => compact(item.caseNo) === key);
+    return clean(match?.court || '');
+  }
+
+  function searchCandidate(caseNo, court = '') {
     const parsed = parseCaseNo(caseNo);
+    const targetCourt = clean(court) || savedCourtFor(caseNo);
+    if (window.__auctionV2?.fillSearchForm) {
+      window.__auctionV2.fillSearchForm({
+        court: targetCourt,
+        year: parsed.year,
+        serial: parsed.serial,
+        message: '저장 후보의 사건번호를 물건 검색 탭에 입력했습니다. 물건 기본정보 조회를 눌러 확인하세요.',
+      });
+      return;
+    }
     document.querySelector('[data-tab="search"]')?.click?.();
     setTimeout(() => {
+      const courtEl = document.getElementById('jiwonNmV2');
       const year = document.getElementById('saYearV2');
       const serial = document.getElementById('saSerV2');
+      if (courtEl && targetCourt) courtEl.value = targetCourt;
       if (year && parsed.year) year.value = parsed.year;
       if (serial && parsed.serial) {
         serial.value = parsed.serial;
@@ -312,7 +330,7 @@
     if (!button) return;
     const caseNo = button.dataset.caseNo;
     if (button.dataset.savedTabAction === 'remove') removeSaved(caseNo);
-    if (button.dataset.savedTabAction === 'search') searchCandidate(caseNo);
+    if (button.dataset.savedTabAction === 'search') searchCandidate(caseNo, button.dataset.court || '');
   });
 
   function boot() {

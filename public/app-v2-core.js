@@ -16,6 +16,8 @@
     courtSupportCount: 0,
     courtSupportLoaded: false,
     courtLoadWarning: '',
+    searchCourt: '',
+    pendingSearchCourt: '',
     formMessage: '',
     formMessageType: 'info',
     interestedExpanded: false,
@@ -303,6 +305,35 @@
     return section;
   }
 
+  function normalizeCourtToken(value) {
+    return clean(value).replace(/\s+/g, '').replace(/지방법원|법원/g, '');
+  }
+
+  function courtMatchTokens(value) {
+    const base = normalizeCourtToken(value);
+    const tokens = new Set();
+    if (!base) return tokens;
+    tokens.add(base);
+    if (base === '부산동부') tokens.add('부산동부지원');
+    if (base === '부산서부') tokens.add('부산서부지원');
+    if (base === '동부지원') tokens.add('부산동부지원');
+    if (!base.endsWith('지원')) tokens.add(`${base}지원`);
+    return tokens;
+  }
+
+  function applySearchCourtSelection(select, court) {
+    const target = clean(court);
+    if (!select || !target) return '';
+    const options = Array.from(select.options || []);
+    const targetTokens = courtMatchTokens(target);
+    const option = options.find((opt) => clean(opt.value) === target || clean(opt.textContent) === target)
+      || options.find((opt) => targetTokens.has(normalizeCourtToken(opt.value)) || targetTokens.has(normalizeCourtToken(opt.textContent)));
+    if (!option) return '';
+    select.value = option.value;
+    state.searchCourt = option.value;
+    return option.value;
+  }
+
   async function loadCourts() {
     const select = $('jiwonNmV2');
     if (!select || select.options.length) return;
@@ -317,17 +348,69 @@
       state.courtSupportLoaded = true;
       state.courtLoadWarning = '';
       select.innerHTML = courts.map((name) => `<option>${esc(name)}</option>`).join('');
-      if (courts.includes('서울중앙지방법원')) select.value = '서울중앙지방법원';
+      applySearchCourtSelection(select, state.pendingSearchCourt || state.searchCourt || '서울중앙지방법원')
+        || applySearchCourtSelection(select, '서울중앙지방법원');
+      state.pendingSearchCourt = '';
     } catch (_) {
       state.courtOptions = fallback;
       state.courtSupportCount = fallback.length;
       state.courtSupportLoaded = false;
       state.courtLoadWarning = '법원 목록을 불러오지 못해 기본 목록으로 조회 준비 중입니다.';
       select.innerHTML = fallback.map((name) => `<option>${esc(name)}</option>`).join('');
+      applySearchCourtSelection(select, state.pendingSearchCourt || state.searchCourt || '서울중앙지방법원');
+      state.pendingSearchCourt = '';
       setFormMessage('법원 목록을 불러오지 못해 기본 목록을 표시했습니다.', 'warn');
     } finally {
       renderCourtCoverage();
     }
+  }
+
+  // 다른 탭(일괄조회·임시 비교·저장 후보)의 '조회하기'가 법원 select가 준비될 때까지 기다렸다가
+  // 법원·연도·사건번호를 한 번에 채운다. 탭 재렌더/비동기 법원 목록 로드가 값을 덮어쓰지 않게 한다.
+  function fillSearchForm(options = {}) {
+    const court = clean(options.court);
+    const year = clean(options.year);
+    const serial = clean(options.serial);
+    state.activeTab = 'search';
+    if (court) state.pendingSearchCourt = court;
+    ensureHeaderTabs();
+    ensureHomePanels();
+    syncTabResultsVisibility();
+    setSearchMode('lookup');
+    let attempts = 0;
+    const apply = () => {
+      const select = $('jiwonNmV2');
+      const yearEl = $('saYearV2');
+      const serialEl = $('saSerV2');
+      if (!select || !yearEl || !serialEl) {
+        if (attempts++ < 40) setTimeout(apply, 100);
+        return;
+      }
+      let courtApplied = true;
+      if (court) {
+        if (!select.options.length) {
+          if (attempts++ < 40) {
+            setTimeout(apply, 100);
+            return;
+          }
+          courtApplied = false;
+        } else {
+          const applied = applySearchCourtSelection(select, court);
+          state.pendingSearchCourt = '';
+          courtApplied = Boolean(applied);
+          if (applied) select.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+      }
+      if (year) yearEl.value = year;
+      if (serial) serialEl.value = serial;
+      yearEl.dispatchEvent(new Event('input', { bubbles: true }));
+      serialEl.dispatchEvent(new Event('input', { bubbles: true }));
+      if (serial && options.focusSerial !== false) serialEl.focus();
+      if (options.message) setFormMessage(options.message, courtApplied || !court ? 'info' : 'warn');
+      renderCourtCoverage();
+    };
+    setTimeout(apply, 0);
+    return true;
   }
 
   function renderCourtCoverage() {
@@ -876,7 +959,11 @@
     $('saSerV2')?.addEventListener('keydown', (e) => { if (e.key === 'Enter') fetchCase(); });
     ['jiwonNmV2','saYearV2','saSerV2'].forEach((id) => {
       $(id)?.addEventListener('input', () => { if (state.formMessageType === 'error') setFormMessage('', 'info'); renderCourtCoverage(); });
-      $(id)?.addEventListener('change', () => { if (state.formMessageType === 'error') setFormMessage('', 'info'); renderCourtCoverage(); });
+      $(id)?.addEventListener('change', () => {
+        if (id === 'jiwonNmV2') state.searchCourt = clean($('jiwonNmV2')?.value);
+        if (state.formMessageType === 'error') setFormMessage('', 'info');
+        renderCourtCoverage();
+      });
     });
     document.querySelectorAll('[data-search-mode]').forEach((btn) => {
       btn.addEventListener('click', () => setSearchMode(btn.dataset.searchMode));
@@ -1120,7 +1207,7 @@
     ensureHomePanels();
     bindGlobal();
     renderResults();
-    window.__auctionV2 = { state, renderResults, openStep2, closeStep2, tabResultsRoot: ensureTabResultsSection, syncTabResultsVisibility, setSearchMode, applyDocumentResult, runAnalyze };
+    window.__auctionV2 = { state, renderResults, openStep2, closeStep2, tabResultsRoot: ensureTabResultsSection, syncTabResultsVisibility, setSearchMode, applyDocumentResult, runAnalyze, fillSearchForm };
   }
 
   document.addEventListener('DOMContentLoaded', boot);

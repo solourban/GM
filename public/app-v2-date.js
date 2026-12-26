@@ -287,7 +287,7 @@
                 <span><small>할인율</small><b>${percent(candidateDiscountRate(item))}</b></span>
               </div>
               <p class="v2-date-item-reasons">${esc(reasons || '추가 확인 필요')}</p>
-              <button type="button" class="v2-small-btn" data-date-search-case="${esc(item.caseNo || '')}" ${disabled}>이 사건 조회</button>
+              <button type="button" class="v2-small-btn" data-date-search-case="${esc(item.caseNo || '')}" data-date-search-court="${esc(item.court || state.meta?.court || state.form.court || '')}" ${disabled}>이 사건 조회</button>
             </article>
           `;
         }).join('')}
@@ -321,7 +321,7 @@
                   <td>${percent(candidateDiscountRate(item))}</td>
                   <td>${esc(item.failCount ?? '-')}</td>
                   <td>${esc(Array.isArray(item.reasons) ? item.reasons.join(', ') : '')}</td>
-                  <td><button type="button" class="v2-small-btn" data-date-search-case="${esc(item.caseNo || '')}" ${disabled}>이 사건 조회</button></td>
+                  <td><button type="button" class="v2-small-btn" data-date-search-case="${esc(item.caseNo || '')}" data-date-search-court="${esc(item.court || state.meta?.court || state.form.court || '')}" ${disabled}>이 사건 조회</button></td>
                 </tr>
               `;
             }).join('')}

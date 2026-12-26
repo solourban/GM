@@ -166,9 +166,13 @@
       || null;
   }
 
+  const DEFAULT_STATUS = '종합 요약 복사 또는 전체 선택을 누르면 결과가 여기에 표시됩니다.';
+
   function renderStatus() {
-    if (!copyState.status) return '';
-    return `<div class="v2-form-message show ${copyState.statusTone === 'warn' ? 'warn' : 'ok'}" id="${STATUS_ID}">${esc(copyState.status)}</div>`;
+    // 초기 렌더부터 상태 요소가 존재해야 버튼 클릭 결과가 사라지지 않는다.
+    const cls = copyState.status ? `v2-form-message show ${copyState.statusTone === 'warn' ? 'warn' : 'ok'}` : 'v2-note';
+    const statusHtml = copyState.status ? `${esc(copyState.status)}` : esc(DEFAULT_STATUS);
+    return `<div class="${cls}" id="${STATUS_ID}" aria-live="polite">${statusHtml}</div>`;
   }
 
   function renderCard(summary) {
@@ -195,6 +199,9 @@
     if (existing) {
       existing.className = `v2-form-message show ${tone === 'warn' ? 'warn' : 'ok'}`;
       existing.textContent = message;
+    } else {
+      // 상태 요소가 아직 없으면 카드가 다시 그려질 때 copyState로 함께 표시된다.
+      upsertCard();
     }
   }
 
@@ -266,6 +273,12 @@
     }
     const anchor = findAnchor();
     if (!anchor) return;
+    const report = appState()?.report;
+    const currentCaseKey = `${clean(report?.court || report?.raw?.court || '')}:${clean(report?.caseNo || report?.case || '')}`;
+    if (currentCaseKey !== copyState.caseKey) {
+      copyState.caseKey = currentCaseKey;
+      copyState.status = '';
+    }
     const signature = summarySignature(summary);
     if (existing?.dataset.summarySignature === signature) return;
     const html = renderCard(summary);

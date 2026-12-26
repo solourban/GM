@@ -106,22 +106,42 @@
   }
 
   function saveCandidateFromButton(button) {
+    const court = clean(button.dataset.dateSearchCourt || '');
     const row = button.closest('tr');
-    if (!row) return;
-
-    const cells = Array.from(row.children).map((cell) => clean(cell.textContent));
-    const candidate = {
-      caseNo: clean(button.dataset.dateSearchCase || cells[2]),
-      saleDate: cells[3] || '',
-      usage: cells[4] || '',
-      minBid: cells[5] || '',
-      appraisal: cells[6] || '',
-      discount: cells[7] || '',
-      failCount: cells[8] || '',
-      reason: cells[9] || '',
-      savedAt: new Date().toISOString(),
-      source: '매각기일 추천',
-    };
+    let candidate;
+    if (row) {
+      const cells = Array.from(row.children).map((cell) => clean(cell.textContent));
+      candidate = {
+        caseNo: clean(button.dataset.dateSearchCase || cells[2]),
+        court,
+        saleDate: cells[3] || '',
+        usage: cells[4] || '',
+        minBid: cells[5] || '',
+        appraisal: cells[6] || '',
+        discount: cells[7] || '',
+        failCount: cells[8] || '',
+        reason: cells[9] || '',
+        savedAt: new Date().toISOString(),
+        source: '매각기일 추천',
+      };
+    } else {
+      const card = button.closest('.v2-date-item-card');
+      if (!card) return;
+      const grid = Array.from(card.querySelectorAll('.v2-date-item-grid b')).map((el) => clean(el.textContent));
+      candidate = {
+        caseNo: clean(button.dataset.dateSearchCase || card.querySelector('h4')?.textContent || ''),
+        court,
+        saleDate: clean(card.querySelector('.v2-date-item-head strong')?.textContent || ''),
+        usage: grid[0] || '',
+        minBid: grid[1] || '',
+        appraisal: grid[2] || '',
+        discount: grid[3] || '',
+        failCount: '',
+        reason: clean(card.querySelector('.v2-date-item-reasons')?.textContent || ''),
+        savedAt: new Date().toISOString(),
+        source: '매각기일 추천',
+      };
+    }
 
     try {
       sessionStorage.setItem(STORAGE_KEY, JSON.stringify(candidate));
