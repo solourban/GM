@@ -49,7 +49,7 @@ const report = {
   risk: { level: 'warn' },
 };
 
-const snapshot = api.computePlan({
+const mainPlanInput = {
   plannedBid: '520000000',
   expectedSalePrice: '650000000',
   acquisitionTaxRate: '1.1',
@@ -68,7 +68,8 @@ const snapshot = api.computePlan({
   sellBrokerageFee: '3000000',
   incomeTaxRate: '20',
   localIncomeTaxRate: '10',
-}, report);
+};
+const snapshot = api.computePlan(mainPlanInput, report);
 
 assert.strictEqual(snapshot.bidDeposit, 52000000, 'bid deposit should follow report rate');
 assert.strictEqual(snapshot.acquisitionTax, 5720000, 'acquisition tax should use editable tax rate');
@@ -81,21 +82,36 @@ assert.strictEqual(snapshot.prepaymentPenalty, 4000000, 'prepayment penalty shou
 assert.strictEqual(snapshot.totalAcquisitionCost, 568520002, 'total acquisition cost should include bid, taxes, fees, repair, eviction, interest, and prepayment penalty');
 assert.strictEqual(snapshot.totalBurden, 578520002, 'total burden should include inherited amount separately');
 assert.strictEqual(snapshot.requiredCash, 178520002, 'required cash should subtract the loan from total burden');
-assert.strictEqual(snapshot.taxableBase, 78479998, 'taxable base should subtract deductible costs from pre-tax profit');
+assert.strictEqual(snapshot.capitalGainAcquisitionPrice, 530000000, 'capital gain acquisition price should include bid plus inherited amount');
+assert.strictEqual(snapshot.preTaxProfit, 120000000, 'pre-tax profit should subtract bid and inherited amount from sale price');
+assert.strictEqual(snapshot.gainBeforeDeduction, 68479998, 'capital gain should subtract deductible costs including inherited acquisition price');
+assert.strictEqual(snapshot.basicDeduction, 2500000, 'annual basic deduction of 2.5M should be applied');
+assert.strictEqual(snapshot.taxableBase, 65979998, 'taxable base should subtract basic deduction after costs and inherited amount');
 assert.strictEqual(snapshot.hasManualBrokerageFee, true, 'manual brokerage fee should be respected when entered');
 assert.strictEqual(snapshot.sellBrokerageFeeRate, 0.4, 'automatic brokerage reference rate should still be exposed');
 assert.strictEqual(snapshot.autoSellBrokerageFee, 2600000, 'automatic brokerage fee should be available for comparison');
 assert.strictEqual(snapshot.hasManualIncomeTaxRate, true, 'manual income tax rate should be respected when entered');
-assert.strictEqual(snapshot.incomeTaxBeforeDeduction, 15696000, 'manual tax mode should expose gross income tax');
+assert.strictEqual(snapshot.incomeTaxBeforeDeduction, 13196000, 'manual tax mode should expose gross income tax');
 assert.strictEqual(snapshot.incomeTaxDeduction, 0, 'manual tax mode should not apply a progressive deduction');
-assert.strictEqual(snapshot.incomeTax, 15696000, 'income tax should use taxable base and income tax rate');
-assert.strictEqual(snapshot.localIncomeTax, 1569600, 'local income tax should use income tax and local tax rate');
-assert.strictEqual(snapshot.totalTax, 17265600, 'local income tax should be added to income tax');
-assert.strictEqual(snapshot.totalCost, 598785602, 'total cost should include burden, selling fee, and tax');
-assert.strictEqual(snapshot.afterTaxProfit, 51214398, 'after-tax profit should subtract total costs and tax from sale price');
-assert.strictEqual(snapshot.breakEvenSalePrice, 598785602, 'break-even sale price should include total burden, selling fee, and taxes');
+assert.strictEqual(snapshot.incomeTax, 13196000, 'income tax should use taxable base and income tax rate');
+assert.strictEqual(snapshot.localIncomeTax, 1319600, 'local income tax should use income tax and local tax rate');
+assert.strictEqual(snapshot.totalTax, 14515600, 'local income tax should be added to income tax');
+assert.strictEqual(snapshot.totalCost, 596035602, 'total cost should include burden, selling fee, and tax');
+assert.strictEqual(snapshot.afterTaxProfit, 53964398, 'after-tax profit should subtract total costs and tax from sale price');
+assert.strictEqual(snapshot.breakEvenSalePrice, 596035602, 'break-even sale price should include total burden, selling fee, and taxes');
+assert.strictEqual(snapshot.breakEvenSalePriceSolved, 581520002, 'solved break-even sale price should run binary search with sale-dependent tax and fee');
 assert.strictEqual(snapshot.holdingMonthlyCost, 5333334, 'monthly holding cost should average interest, management, and repair costs over holding months');
-assert(snapshot.roi > 28.6 && snapshot.roi < 28.7, 'ROI should be calculated from after-tax profit / required cash');
+assert(snapshot.roi > 30.2 && snapshot.roi < 30.3, 'ROI should be calculated from after-tax profit / required cash');
+assert.strictEqual(snapshot.acquisitionTaxRateSource, '직접 입력', 'manual acquisition tax rate should be marked as direct input');
+assert(snapshot.maxBid && snapshot.maxBid.feasible, 'max bid back-calculation should be exposed');
+assert.strictEqual(snapshot.maxBid.amount, 538430324, 'max bid should satisfy 20% after-tax ROI on the expected sale price');
+assert.strictEqual(snapshot.maxBid.criterion, 'roi');
+assert(snapshot.maxBid.roi >= 20 && snapshot.maxBid.roi < 20.01, 'after-tax ROI at max bid should meet the 20% target');
+assert.strictEqual(snapshot.breakEvenBid, 587734914, 'break-even bid at the target sale price should be solved');
+const atMaxBid = api.computePlan({ ...mainPlanInput, plannedBid: String(snapshot.maxBid.amount) }, report);
+const aboveMaxBid = api.computePlan({ ...mainPlanInput, plannedBid: String(snapshot.maxBid.amount + 1) }, report);
+assert(atMaxBid.roi >= 20, 'max bid amount should meet the target ROI');
+assert(aboveMaxBid.roi < 20, 'one won above the max bid should miss the target ROI');
 
 const autoLoan = api.computePlan({
   ...api.FIELD_DEFAULTS,
@@ -130,17 +146,119 @@ assert.strictEqual(spreadsheetReference.holdingInterest, 2749500, 'spreadsheet r
 assert.strictEqual(spreadsheetReference.prepaymentPenalty, 702000, 'spreadsheet reference should calculate 0.5% prepayment penalty');
 assert.strictEqual(spreadsheetReference.sellBrokerageFeeRate, 0.4, 'sale price around 235M should use 0.4% brokerage reference');
 assert.strictEqual(spreadsheetReference.sellBrokerageFee, 940000, 'blank brokerage fee should auto-calculate from expected sale price');
-assert.strictEqual(spreadsheetReference.taxableBase, 35668500, 'taxable base should include auto brokerage and deductible costs');
-assert.strictEqual(spreadsheetReference.incomeTaxRate, 15, 'blank income tax rate should use the spreadsheet bracket');
-assert.strictEqual(spreadsheetReference.incomeTaxDeduction, 1260000, 'blank income tax rate should apply progressive deduction');
-assert.strictEqual(spreadsheetReference.incomeTax, 4090275, 'auto income tax should subtract progressive deduction');
-assert.strictEqual(spreadsheetReference.localIncomeTax, 409028, 'local income tax should follow auto income tax');
+assert.strictEqual(spreadsheetReference.gainBeforeDeduction, 35668500, 'capital gain should include auto brokerage and deductible costs');
+assert.strictEqual(spreadsheetReference.basicDeduction, 2500000, 'basic deduction should be applied before tax bracket');
+assert.strictEqual(spreadsheetReference.taxableBase, 33168500, 'taxable base should subtract basic deduction from capital gain');
+assert.strictEqual(spreadsheetReference.incomeTaxRate, 50, 'holding 5 months should use the 50% short-term rate');
+assert.strictEqual(spreadsheetReference.incomeTaxDeduction, 0, 'short-term rate should not apply progressive deduction');
+assert.strictEqual(spreadsheetReference.incomeTax, 16584250, 'short-term income tax should use the 50% rate on taxable base');
+assert.strictEqual(spreadsheetReference.localIncomeTax, 1658425, 'local income tax should follow auto income tax');
 assert.strictEqual(spreadsheetReference.requiredCash, 57991500, 'required cash should include bid costs minus auto loan');
-assert.strictEqual(spreadsheetReference.afterTaxProfit, 31169197, 'after-tax profit should reflect auto fee and tax');
+assert.strictEqual(spreadsheetReference.afterTaxProfit, 17425825, 'after-tax profit should reflect auto fee and short-term tax');
 assert.strictEqual(spreadsheetReference.monthlyRentNet, 250100, 'monthly rent net should subtract loan interest from monthly rent');
 assert.strictEqual(spreadsheetReference.annualRentNet, 3001200, 'annual rent net should annualize monthly rent net');
 assert.strictEqual(spreadsheetReference.rentNetInvestment, 35242000, 'rent net investment should subtract holding interest and deposit');
 assert(spreadsheetReference.rentYield > 8.51 && spreadsheetReference.rentYield < 8.52, 'rent yield should follow monthly rent spreadsheet structure');
+
+// 보유 12~24개월 미만: 단기 40%
+const oneToTwoYears = api.computePlan({
+  ...api.FIELD_DEFAULTS,
+  plannedBid: '180000000',
+  expectedSalePrice: '235000000',
+  registryCost: '360000',
+  legalFee: '800000',
+  repairCost: '10000000',
+  evictionCost: '1800000',
+  annualInterestRate: '4.7',
+  holdingMonths: '12',
+  prepaymentPenaltyRate: '0.5',
+}, { basic: {}, inherited: { total: 0 }, risk: { level: 'ok' } });
+assert.strictEqual(oneToTwoYears.incomeTaxRate, 40, 'holding 12~23 months should use the 40% short-term rate');
+assert.strictEqual(oneToTwoYears.incomeTaxDeduction, 0, '1~2 year short-term rate has no progressive deduction');
+
+// 보유 24개월 이상: 누진세율 + 누진공제
+const twoYearsPlus = api.computePlan({
+  ...api.FIELD_DEFAULTS,
+  plannedBid: '180000000',
+  expectedSalePrice: '235000000',
+  registryCost: '360000',
+  legalFee: '800000',
+  repairCost: '10000000',
+  evictionCost: '1800000',
+  annualInterestRate: '4.7',
+  holdingMonths: '24',
+  prepaymentPenaltyRate: '0.5',
+}, { basic: {}, inherited: { total: 0 }, risk: { level: 'ok' } });
+assert.strictEqual(twoYearsPlus.incomeTaxRate, 15, 'holding 24 months or more should use the progressive bracket');
+assert.strictEqual(twoYearsPlus.taxBracketLabel, '5,000만원 이하');
+assert.strictEqual(twoYearsPlus.incomeTaxDeduction, 1260000, 'long-term progressive rate should apply progressive deduction');
+assert.strictEqual(twoYearsPlus.taxableBase, 22364000);
+assert.strictEqual(twoYearsPlus.incomeTax, 2094600, 'progressive income tax should match the bracket');
+
+// 취득세율 자동 제안: 토지·상가(비주거) 4.6%, 주택 구간별 1.1/2.2/3.3%, 직접 입력 우선
+const landReport = { basic: { '물건종별': '토지', '감정평가액': '780,000,000원', '최저매각가격': '500,000,000원' }, inherited: { total: 0 }, risk: { level: 'ok' } };
+const landPlan = api.computePlan({ ...api.FIELD_DEFAULTS, plannedBid: '500000000', expectedSalePrice: '650000000', holdingMonths: '36' }, landReport);
+assert.strictEqual(landPlan.propertyKind, 'non_housing');
+assert.strictEqual(landPlan.acquisitionTaxRate, 4.6, 'land should default to 4.6% acquisition tax');
+assert.strictEqual(landPlan.acquisitionTaxRateSource, '자동 제안');
+assert.strictEqual(landPlan.acquisitionTax, 23000000, 'land acquisition tax should use 4.6% of bid');
+const landOverride = api.computePlan({ ...api.FIELD_DEFAULTS, plannedBid: '500000000', acquisitionTaxRate: '2' }, landReport);
+assert.strictEqual(landOverride.acquisitionTaxRate, 2, 'manual acquisition tax rate should override auto suggestion');
+assert.strictEqual(landOverride.acquisitionTax, 10000000);
+assert.strictEqual(landOverride.acquisitionTaxRateSource, '직접 입력');
+[
+  [500000000, 1.1, 5500000],
+  [600000000, 1.1, 6600000],
+  [750000000, 2.2, 16500000],
+  [1000000000, 3.3, 33000000],
+].forEach(([bid, rate, tax]) => {
+  const housing = api.computePlan({ ...api.FIELD_DEFAULTS, plannedBid: String(bid), propertyKind: 'housing' }, { basic: {}, inherited: { total: 0 }, risk: { level: 'ok' } });
+  assert.strictEqual(housing.acquisitionTaxRate, rate, `housing bid ${bid} should suggest ${rate}%`);
+  assert.strictEqual(housing.acquisitionTax, tax, `housing bid ${bid} acquisition tax should be ${tax}`);
+});
+const userKind = api.computePlan({ ...api.FIELD_DEFAULTS, plannedBid: '500000000', propertyKind: 'non_housing' }, { basic: {}, inherited: { total: 0 } });
+assert.strictEqual(userKind.acquisitionTaxRate, 4.6, 'user-selected non-housing should apply 4.6%');
+
+// 목표 순수익 기준 최대 응찰가 역산과 경계 검산
+const profitTargetPlan = {
+  ...api.FIELD_DEFAULTS,
+  plannedBid: '520000000',
+  expectedSalePrice: '650000000',
+  acquisitionTaxRate: '1.1',
+  registryCost: '1000000',
+  legalFee: '800000',
+  unpaidManagementFee: '2000000',
+  repairCost: '20000000',
+  evictionCost: '5000000',
+  loanAmount: '400000000',
+  annualInterestRate: '5',
+  holdingMonths: '6',
+  prepaymentPenaltyRate: '1',
+  sellBrokerageFee: '3000000',
+  localIncomeTaxRate: '10',
+  targetSalePrice: '650000000',
+  targetRoi: '',
+  targetProfit: '50000000',
+};
+const profitTarget = api.computePlan(profitTargetPlan, report);
+assert.strictEqual(profitTarget.maxBid.criterion, 'profit');
+assert.strictEqual(profitTarget.maxBid.amount, 480855037, 'profit target max bid should be solved by binary search');
+const atProfitMax = api.computePlan({ ...profitTargetPlan, plannedBid: String(profitTarget.maxBid.amount) }, report);
+const aboveProfitMax = api.computePlan({ ...profitTargetPlan, plannedBid: String(profitTarget.maxBid.amount + 1) }, report);
+assert.strictEqual(atProfitMax.afterTaxProfit, 50000000, 'after-tax profit at max bid should meet the minimum profit');
+assert(aboveProfitMax.afterTaxProfit < 50000000, 'one won above max bid should miss the minimum profit');
+
+// 세전수익이 250만 원 미만이면 기본공제는 세전수익까지만 적용된다
+const tinyGain = api.computePlan({ ...api.FIELD_DEFAULTS, plannedBid: '100000000', expectedSalePrice: '101500000', acquisitionTaxRate: '0', sellBrokerageFee: '0', loanAmount: '0', holdingMonths: '36' }, { basic: {}, inherited: { total: 0 }, risk: { level: 'ok' } });
+assert.strictEqual(tinyGain.gainBeforeDeduction, 1500000);
+assert.strictEqual(tinyGain.basicDeduction, 1500000, 'basic deduction should cap at capital gain');
+assert.strictEqual(tinyGain.taxableBase, 0);
+assert.strictEqual(tinyGain.incomeTax, 0);
+
+// 목표 매도가·예상 매도가가 없으면 최대 응찰가는 계산하지 않는다
+const noSaleTarget = api.computePlan({ ...api.FIELD_DEFAULTS, plannedBid: '520000000' }, report);
+assert.strictEqual(noSaleTarget.maxBid, null);
+assert.strictEqual(noSaleTarget.breakEvenSalePriceSolved, 548313251, 'solved break-even sale price should still be exposed');
 
 storage.set(api.storageKey(report), '520000000');
 assert.strictEqual(api.loadPlan(report).plannedBid, '520000000', 'old single-number storage must stay readable');
@@ -204,6 +322,16 @@ const requiredBidPlanDisplayHooks = [
   'function taxBracketForBase',
   'data-bid-plan="totalCost"',
   'data-bid-plan="rentYield"',
+  '목표 기반 최대 응찰가 역산',
+  '최대 응찰가(진입 가능)',
+  '손익분기 매도가(세금 반영)',
+  'data-bid-plan="maxBidAmount"',
+  'data-bid-plan="acquisitionTaxNote"',
+  'data-bid-plan="taxAssumptionNotes"',
+  'function holdingTaxRule',
+  'function acquisitionTaxSuggestion',
+  'function solveMaxBid',
+  'function solveBreakEvenSalePrice',
 ];
 for (const needle of requiredBidPlanDisplayHooks) {
   assert(bidPlanSource.includes(needle), `bid plan display should include ${needle}`);

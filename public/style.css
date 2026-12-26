@@ -757,6 +757,19 @@ input, select, button { font-family: inherit; font-size: inherit; color: inherit
   border-color: rgba(11,61,46,0.18);
   background: #f7fbf8;
 }
+.v2-bid-target-actions {
+  margin-top: 10px;
+}
+.v2-bid-target-results {
+  margin-top: 10px;
+}
+.v2-bid-target-results .v2-info-box:first-child {
+  border-color: rgba(11,61,46,0.22);
+  background: var(--accent-soft);
+}
+.v2-bid-target-results .v2-info-box:first-child strong {
+  font-size: 18px;
+}
 .v2-bid-summary-block .v2-grid:first-of-type .v2-info-box:first-child,
 .v2-bid-summary-block .v2-grid:first-of-type .v2-info-box:last-child {
   border-color: rgba(11,61,46,0.22);
