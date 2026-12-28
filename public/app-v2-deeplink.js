@@ -1,5 +1,7 @@
 (function () {
   const TAB_ALIASES = {
+    pick: 'pick',
+    todaypick: 'pick',
     search: 'search',
     auction: 'search',
     case: 'search',

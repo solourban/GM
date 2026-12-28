@@ -9,6 +9,34 @@
     return window.__auctionPropertyTypes || null;
   }
 
+  function pick() {
+    return window.__auctionPick || null;
+  }
+
+  function cleanInfoOf(item) {
+    return pick()?.classifyCase?.(item?.caseNo, item?.court) || { status: 'unknown', clean: false, label: '분석 전', reason: '' };
+  }
+
+  function roiOf(item) {
+    return pick()?.roiForCase?.(item?.caseNo, item?.court) || { available: false };
+  }
+
+  function cleanOnlyOn() {
+    return Boolean(pick()?.isCleanOnly?.());
+  }
+
+  function cleanToggleHtml() {
+    return pick()?.renderCleanOnlyToggle?.('data-saved-clean-only') || '';
+  }
+
+  function cleanBadgeHtml(info) {
+    return pick()?.cleanBadgeHtml?.(info) || `<span class="v2-clean-badge unknown">${esc(info?.label || '분석 전')}</span>`;
+  }
+
+  function roiCellHtml(roi) {
+    return pick()?.roiInlineHtml?.(roi) || '<span class="v2-roi-inline unavailable"><b>시세 입력 필요</b></span>';
+  }
+
   function compact(value) {
     return clean(value).replace(/\s+/g, '').replace(/[^0-9가-힣A-Za-z]/g, '');
   }
@@ -153,6 +181,7 @@
         <h3>저장 후보 TOP 5</h3>
         <p class="v2-note">저장한 입찰 검토 후보를 물건종류별로 좁혀 확인합니다.</p>
         ${items.length ? propertyTypes()?.render(items, selectedPropertyType, 'data-saved-property-type') || '' : ''}
+        ${items.length ? `<div class="v2-pick-filter-row">${cleanToggleHtml()}</div>` : ''}
         <p class="v2-note">저장 후보는 현재 브라우저에 보관됩니다.</p>
       </div>
     `;
@@ -176,11 +205,15 @@
   function renderSavedMobileCards(top) {
     return `
       <div class="v2-mobile-card-list" id="v2SavedMobileCards">
-        ${top.map(({ item, score }, index) => `
+        ${top.map(({ item, score }, index) => {
+          const cls = cleanInfoOf(item);
+          const roi = roiOf(item);
+          return `
           <article class="v2-mobile-item-card">
             <div class="v2-mobile-item-head">
               <div>
                 <span class="v2-badge">${index + 1}순위 · ${score}점</span>
+                ${cleanBadgeHtml(cls)}
                 <h4>${esc(item.caseNo || '사건번호 확인 필요')}</h4>
               </div>
               <strong>${esc(item.saleDate || '-')}</strong>
@@ -190,25 +223,30 @@
               <span><small>가격비율</small><b>${percent(discountRate(item))}</b></span>
               <span><small>최저가</small><b>${esc(formatWon(item.minBid))}</b></span>
               <span><small>유찰</small><b>${failCount(item) || '-'}</b></span>
+              <span><small>권리클린</small><b>${esc(cls.label)}</b></span>
+              <span><small>예상 수익률</small><b>${roiCellHtml(roi)}</b></span>
               <span><small>권리</small><b>${statusLabel(hasRightsCheck(item))}</b></span>
               <span><small>시세</small><b>${statusLabel(hasPriceCheck(item))}</b></span>
             </div>
+            <p class="v2-note v2-pick-reason-mini">${esc(cls.reason || '')}</p>
             <p class="v2-note">${esc(decision(item, score))}</p>
             <div class="v2-mobile-actions">
               <button type="button" class="v2-small-btn" data-saved-tab-action="search" data-case-no="${esc(item.caseNo || '')}" data-court="${esc(item.court || '')}">조회하기</button>
               <button type="button" class="v2-small-btn" data-saved-tab-action="remove" data-case-no="${esc(item.caseNo || '')}">삭제</button>
             </div>
           </article>
-        `).join('')}
+        `;
+        }).join('')}
       </div>
     `;
   }
 
   function renderSaved(items) {
-    const filteredItems = propertyTypes()?.filter(items, selectedPropertyType) || [...items];
+    const baseFiltered = propertyTypes()?.filter(items, selectedPropertyType) || [...items];
+    const filteredItems = cleanOnlyOn() ? baseFiltered.filter((item) => cleanInfoOf(item).clean) : baseFiltered;
     const top = topCandidates(filteredItems, 5);
     const memoCount = filteredItems.filter((item) => clean(loadMemo(item))).length;
-    const rightsCount = filteredItems.filter(hasRightsCheck).length;
+    const cleanCount = filteredItems.filter((item) => cleanInfoOf(item).clean).length;
     const priceCount = filteredItems.filter(hasPriceCheck).length;
     return `
       <section class="v2-result-card" id="v2SavedTabRuntimeCard">
@@ -218,16 +256,19 @@
         <div class="v2-grid compact">
           <div class="v2-info"><div class="k">표시 / 전체</div><div class="v">${filteredItems.length} / ${items.length}건</div></div>
           <div class="v2-info"><div class="k">메모 보유</div><div class="v">${memoCount}건</div></div>
-          <div class="v2-info"><div class="k">권리분석 확인</div><div class="v">${rightsCount}건</div></div>
+          <div class="v2-info"><div class="k">권리클린</div><div class="v">${cleanCount}건</div></div>
           <div class="v2-info"><div class="k">시세 확인</div><div class="v">${priceCount}건</div></div>
         </div>
-        ${top.length ? '' : '<p class="v2-note">선택한 물건종류에 해당하는 저장 후보가 없습니다.</p>'}
+        ${top.length ? '' : '<p class="v2-note">선택한 물건종류·권리클린 조건에 해당하는 저장 후보가 없습니다.</p>'}
         ${top.length ? renderSavedMobileCards(top) : ''}
         <div class="v2-detail-table-wrap v2-saved-table-wrap">
           <table class="v2-detail-table">
-            <thead><tr><th>순위</th><th>사건번호</th><th>점수</th><th>용도</th><th>매각기일</th><th>최저가/감정가</th><th>가격비율</th><th>유찰</th><th>메모</th><th>권리</th><th>시세</th><th>판단</th><th>관리</th></tr></thead>
+            <thead><tr><th>순위</th><th>사건번호</th><th>점수</th><th>용도</th><th>매각기일</th><th>최저가/감정가</th><th>가격비율</th><th>유찰</th><th>메모</th><th>권리클린</th><th>예상 수익률</th><th>시세</th><th>판단</th><th>관리</th></tr></thead>
             <tbody>
-              ${top.map(({ item, score }, index) => `
+              ${top.map(({ item, score }, index) => {
+                const cls = cleanInfoOf(item);
+                const roi = roiOf(item);
+                return `
                 <tr>
                   <td>${index + 1}</td>
                   <td>${esc(item.caseNo || '-')}</td>
@@ -238,7 +279,8 @@
                   <td>${percent(discountRate(item))}</td>
                   <td>${failCount(item) || '-'}</td>
                   <td>${clean(loadMemo(item)) ? '있음' : '없음'}</td>
-                  <td>${statusLabel(hasRightsCheck(item))}</td>
+                  <td>${cleanBadgeHtml(cls)}<br><small>${esc(cls.reason || '')}</small></td>
+                  <td>${roiCellHtml(roi)}</td>
                   <td>${statusLabel(hasPriceCheck(item))}</td>
                   <td>${esc(decision(item, score))}</td>
                   <td>
@@ -246,7 +288,8 @@
                     <button type="button" class="v2-small-btn" data-saved-tab-action="remove" data-case-no="${esc(item.caseNo || '')}">삭제</button>
                   </td>
                 </tr>
-              `).join('')}
+              `;
+              }).join('')}
             </tbody>
           </table>
         </div>
@@ -262,7 +305,8 @@
     const root = resultRoot();
     if (!root) return;
     const items = loadSavedCandidates();
-    const signature = `${selectedPropertyType}:${items.length}:${items.map((item) => `${compact(item.caseNo)}:${candidateScore(item)}:${clean(loadMemo(item)).length}`).join('|')}`;
+    const pickSig = pick()?.currentSignature?.() || '';
+    const signature = `${selectedPropertyType}:${cleanOnlyOn() ? 'clean' : 'all'}:${pickSig}:${items.length}:${items.map((item) => `${compact(item.caseNo)}:${candidateScore(item)}:${clean(loadMemo(item)).length}`).join('|')}`;
     if (
       panel.dataset.savedTabSignature === signature
       && root.dataset.savedTabSignature === signature
@@ -322,6 +366,17 @@
       selectedPropertyType = propertyButton.dataset.savedPropertyType || 'all';
       const panel = findSavedPanel();
       if (panel) panel.dataset.savedTabSignature = '';
+      render();
+      return;
+    }
+
+    const cleanButton = event.target.closest('[data-saved-clean-only]');
+    if (cleanButton) {
+      pick()?.toggleCleanOnly?.();
+      const panel = findSavedPanel();
+      if (panel) panel.dataset.savedTabSignature = '';
+      const root = resultRoot();
+      if (root) root.dataset.savedTabSignature = '';
       render();
       return;
     }

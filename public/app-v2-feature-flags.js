@@ -3,6 +3,7 @@
   const CONFIG_EVENT = 'nakchalnote:remote-config';
   const NOTICE_ID = 'v2FeatureFlagNotice';
   const TAB_FLAGS = {
+    pick: 'todayPick',
     search: 'search',
     bulk: 'bulkLookup',
     date: 'dateRecommendations',
@@ -10,6 +11,7 @@
     onbid: 'onbid',
   };
   const TAB_LABELS = {
+    pick: '오늘의 PICK',
     search: '물건 검색',
     bulk: '여러 사건 일괄조회',
     date: '매각기일 추천',

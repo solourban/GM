@@ -909,6 +909,51 @@
     return snapshot.exclusiveArea > 0 ? '전용 85㎡ 이하 — 건물분 부가세 면세' : '전용면적 입력 시 85㎡ 초과 여부 판단';
   }
 
+  function formatRoiApprox(value) {
+    const n = Number(value) || 0;
+    const abs = Math.abs(n);
+    const rounded = abs >= 10 ? Math.round(abs) : Math.round(abs * 10) / 10;
+    return `${n < 0 ? '-' : ''}${rounded}%`;
+  }
+
+  // 상단 강조용 '투자대비 예상수익률': 목표 매도가 > 예상 매도가 > 동일 단지 실거래 평균 순으로 매도 기준을 잡는다.
+  function roiHighlightOf(snapshot, plan, report) {
+    const target = Math.max(0, Number(snapshot?.targetSalePrice || 0));
+    const expected = Math.max(0, Number(snapshot?.expectedSalePrice || 0));
+    const source = clean(snapshot?.targetSalePriceSource || '');
+    const basisPrice = target > 0 ? target : expected;
+    if (!(basisPrice > 0) || !snapshot?.plannedBid) {
+      return {
+        available: false,
+        value: '시세 입력 필요',
+        basis: '목표·예상 매도가 미입력',
+        note: '목표 매도가·예상 매도가를 입력하거나 실거래가를 조회하면 세후 기준 수익률을 계산합니다.',
+        negative: false,
+      };
+    }
+    const ref = target > 0 && target !== expected
+      ? computeCoreSnapshot({ ...plan, expectedSalePrice: String(target) }, report)
+      : snapshot;
+    const requiredCash = Math.max(0, Number(ref.requiredCash || 0));
+    if (!(requiredCash > 0) || !Number.isFinite(Number(ref.roi))) {
+      return {
+        available: false,
+        value: '계산 불가',
+        basis: '투입 현금 0원 이하',
+        note: '입찰가·대출 조건을 다시 확인하세요.',
+        negative: false,
+      };
+    }
+    const basisLabel = target > 0 ? (source || '목표 매도가') : '예상 매도가';
+    return {
+      available: true,
+      value: `약 ${formatRoiApprox(ref.roi)}`,
+      basis: `${basisLabel} ${won(basisPrice)} 기준`,
+      note: `세후 순수익 ${won(ref.afterTaxProfit)} · 투입 현금 ${won(requiredCash)} 기준 · ${ref.isDealerMode ? '매매사업자(단타)' : '개인 양도세'} 가정`,
+      negative: Number(ref.roi) < 0,
+    };
+  }
+
   function updateCalculated(card, report) {
     const plan = readPlanFromCard(card, loadPlan(report));
     const snapshot = computePlan(plan, report);
@@ -976,6 +1021,15 @@
     setText(card, 'rentNetInvestment', snapshot.monthlyRent ? won(snapshot.rentNetInvestment) : '-');
     setText(card, 'rentYield', snapshot.monthlyRent && snapshot.rentNetInvestment ? percent(snapshot.rentYield) : '-');
     setText(card, 'roi', snapshot.expectedSalePrice && snapshot.requiredCash ? percent(snapshot.roi) : '-');
+    const highlight = roiHighlightOf(snapshot, plan, report);
+    setText(card, 'roiHighlight', highlight.value);
+    setText(card, 'roiBasis', highlight.basis);
+    setText(card, 'roiHighlightNote', highlight.note);
+    const highlightBox = card.querySelector('[data-bid-roi-highlight]');
+    if (highlightBox) {
+      highlightBox.classList.toggle('is-unavailable', !highlight.available);
+      highlightBox.classList.toggle('is-negative', Boolean(highlight.negative));
+    }
     setText(card, 'message', snapshot.message);
 
     const maxBid = snapshot.maxBid;
@@ -1019,6 +1073,14 @@
         <strong>${esc(yearHint.badge)}</strong>
         <span>${esc(yearHint.text)}</span>
         <small>사건번호 연도는 감정 시점을 짐작하는 참고 지표입니다.</small>
+      </div>
+      <div class="v2-roi-highlight" data-bid-roi-highlight>
+        <div class="v2-roi-highlight-head">
+          <span>투자대비 예상수익률</span>
+          <small data-bid-plan="roiBasis">목표·예상 매도가 미입력</small>
+        </div>
+        <strong data-bid-plan="roiHighlight">시세 입력 필요</strong>
+        <p data-bid-plan="roiHighlightNote">목표 매도가·예상 매도가를 입력하거나 실거래가를 조회하면 세후 기준 수익률을 계산합니다.</p>
       </div>
       <p class="v2-note">입찰가, 대출, 보유비용, 매도비용을 넣어 필요 현금과 세후수익을 참고 계산합니다. 목표 매도가와 목표 수익을 넣으면 최대 응찰가를 역산합니다.</p>
       <div class="v2-form-block v2-bid-entry-block">
@@ -1311,6 +1373,7 @@
     parseCaseYearHint,
     computeBuildingVat,
     buildBidSimulator,
+    computeCoreSnapshot,
     computePlan,
     currentSnapshot,
   };

@@ -118,6 +118,7 @@
 
   function candidateFromButton(button) {
     const court = clean(button.dataset.dateSearchCourt || '');
+    const address = clean(button.dataset.dateSearchAddress || '');
     const row = button.closest('tr');
     if (!row) {
       const card = button.closest('.v2-date-item-card');
@@ -126,6 +127,7 @@
       return {
         caseNo: clean(button.dataset.dateSearchCase || card.querySelector('h4')?.textContent || ''),
         court,
+        address,
         saleDate: clean(card.querySelector('.v2-date-item-head strong')?.textContent || ''),
         usage: grid[0] || '',
         minBid: grid[1] || '',
@@ -140,6 +142,7 @@
     return {
       caseNo: clean(button.dataset.dateSearchCase || cells[2]),
       court,
+      address,
       saleDate: cells[3] || '',
       usage: cells[4] || '',
       minBid: cells[5] || '',
