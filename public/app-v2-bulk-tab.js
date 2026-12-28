@@ -54,6 +54,30 @@
     return window.__auctionPropertyTypes || null;
   }
 
+  function pick() {
+    return window.__auctionPick || null;
+  }
+
+  function rowCleanInfo(row) {
+    const basic = row?.raw?.basic || {};
+    const court = clean(row?.court || basic['법원'] || row?.raw?.court || '');
+    return pick()?.classifyCase?.(rowCaseNo(row), court) || { status: 'unknown', clean: false, label: '분석 전', reason: '권리분석 결과가 없는 사건입니다.' };
+  }
+
+  function rowRoiInfo(row) {
+    const basic = row?.raw?.basic || {};
+    const court = clean(row?.court || basic['법원'] || row?.raw?.court || '');
+    return pick()?.roiForCase?.(rowCaseNo(row), court) || { available: false };
+  }
+
+  function cleanBadgeHtml(info) {
+    return pick()?.cleanBadgeHtml?.(info) || `<span class="v2-clean-badge unknown">${esc(info?.label || '분석 전')}</span>`;
+  }
+
+  function roiCellHtml(roi) {
+    return pick()?.roiInlineHtml?.(roi) || '<span class="v2-roi-inline unavailable"><b>시세 입력 필요</b></span>';
+  }
+
   function loadJsonList(storage, key) {
     try {
       const parsed = JSON.parse(storage.getItem(key) || '[]');
@@ -188,6 +212,7 @@
       appraisal: clean(basic['감정평가액']),
       discount: '',
       failCount: clean(basic['유찰횟수']),
+      address: clean(basic['소재지'] || basic['주소']),
       reason: '일괄조회 성공 건',
       court: clean(row?.court || basic['법원']),
       source: '여러 사건 일괄조회',
@@ -221,8 +246,13 @@
 
   function visibleRows() {
     const indexed = state.rows.map((row, index) => ({ row, index }));
-    if (state.propertyType === 'all' || !propertyTypes()) return indexed;
-    return indexed.filter(({ row }) => row.ok && propertyTypes().matches(row, state.propertyType));
+    const cleanOnly = Boolean(pick()?.isCleanOnly?.());
+    return indexed.filter(({ row }) => {
+      if (!row.ok) return true;
+      if (state.propertyType !== 'all' && propertyTypes() && !propertyTypes().matches(row, state.propertyType)) return false;
+      if (cleanOnly && !rowCleanInfo(row).clean) return false;
+      return true;
+    });
   }
 
   function renderMobileRows(rows) {
@@ -231,11 +261,14 @@
         ${rows.map(({ row, index }) => {
           const basic = row.raw?.basic || {};
           const caseNo = rowCaseNo(row);
+          const cls = rowCleanInfo(row);
+          const roi = rowRoiInfo(row);
           return `
             <article class="v2-mobile-item-card">
               <div class="v2-mobile-item-head">
                 <div>
                   <span class="v2-pill ${row.ok ? 'no' : 'yes'}">${row.ok ? '성공' : '실패'}</span>
+                  ${row.ok ? cleanBadgeHtml(cls) : ''}
                   <h4>${esc(caseNo || row.raw || '사건번호 확인 필요')}</h4>
                 </div>
                 <strong>${esc(row.court || '-')}</strong>
@@ -245,7 +278,9 @@
                 <span><small>매각기일</small><b>${esc(basic['매각기일'] || '-')}</b></span>
                 <span><small>최저가</small><b>${esc(basic['최저매각가격'] || '-')}</b></span>
                 <span><small>소재지</small><b>${esc(basic['소재지'] || row.error || '-')}</b></span>
+                ${row.ok ? `<span><small>권리클린</small><b>${esc(cls.label)}</b></span><span><small>예상 수익률</small><b>${roiCellHtml(roi)}</b></span>` : ''}
               </div>
+              ${row.ok ? `<p class="v2-note v2-pick-reason-mini">${esc(cls.reason || '')}</p>` : ''}
               ${row.ok ? `
                 <div class="v2-mobile-actions">
                   <button type="button" class="v2-small-btn" data-bulk-action="open" data-index="${index}" data-court="${esc(row.court)}" data-year="${esc(row.year)}" data-serial="${esc(row.serial)}">단건조회</button>
@@ -262,16 +297,18 @@
 
   function renderRows(rows) {
     if (!state.rows.length) return '<p class="v2-note">아직 일괄조회 결과가 없습니다.</p>';
-    if (!rows.length) return '<p class="v2-note">선택한 물건종류에 해당하는 일괄조회 성공 건이 없습니다.</p>';
+    if (!rows.length) return '<p class="v2-note">선택한 물건종류·권리클린 조건에 해당하는 일괄조회 성공 건이 없습니다.</p>';
     return `
       ${renderMobileRows(rows)}
       <div class="v2-detail-table-wrap v2-bulk-table-wrap">
         <table class="v2-detail-table">
-          <thead><tr><th>상태</th><th>법원</th><th>사건번호</th><th>물건종별</th><th>소재지</th><th>최저가</th><th>매각기일</th><th>관리</th></tr></thead>
+          <thead><tr><th>상태</th><th>법원</th><th>사건번호</th><th>물건종별</th><th>소재지</th><th>최저가</th><th>매각기일</th><th>권리클린</th><th>예상 수익률</th><th>관리</th></tr></thead>
           <tbody>
             ${rows.map(({ row, index }) => {
               const basic = row.raw?.basic || {};
               const caseNo = rowCaseNo(row);
+              const cls = rowCleanInfo(row);
+              const roi = rowRoiInfo(row);
               return `
                 <tr>
                   <td><span class="v2-pill ${row.ok ? 'no' : 'yes'}">${row.ok ? '성공' : '실패'}</span></td>
@@ -281,6 +318,8 @@
                   <td>${esc(basic['소재지'] || row.error || '-')}</td>
                   <td>${esc(basic['최저매각가격'] || '-')}</td>
                   <td>${esc(basic['매각기일'] || '-')}</td>
+                  <td>${row.ok ? `${cleanBadgeHtml(cls)}<br><small>${esc(cls.reason || '')}</small>` : '-'}</td>
+                  <td>${row.ok ? roiCellHtml(roi) : '-'}</td>
                   <td>${row.ok ? `
                     <button type="button" class="v2-small-btn" data-bulk-action="open" data-index="${index}" data-court="${esc(row.court)}" data-year="${esc(row.year)}" data-serial="${esc(row.serial)}">단건조회</button>
                     <button type="button" class="v2-small-btn" data-bulk-action="temp" data-index="${index}">임시비교</button>
@@ -312,6 +351,7 @@
           <div class="v2-info"><div class="k">보존</div><div class="v">세션 저장</div></div>
         </div>
         ${successfulRows.length ? propertyTypes()?.render(successfulRows, state.propertyType, 'data-bulk-property-type') || '' : ''}
+        ${successfulRows.length ? `<div class="v2-pick-filter-row">${pick()?.renderCleanOnlyToggle?.('data-bulk-clean-only') || ''}</div>` : ''}
         ${renderRows(displayRows)}
       </section>
     `;
@@ -491,6 +531,14 @@
       button.addEventListener('click', () => {
         state.propertyType = button.dataset.bulkPropertyType || 'all';
         persistBulkState();
+        upsert();
+      });
+    });
+    document.querySelectorAll('[data-bulk-clean-only]').forEach((button) => {
+      if (button.dataset.bound) return;
+      button.dataset.bound = '1';
+      button.addEventListener('click', () => {
+        pick()?.toggleCleanOnly?.();
         upsert();
       });
     });
