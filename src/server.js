@@ -3,6 +3,7 @@ const fs = require('fs');
 const path = require('path');
 const cors = require('cors');
 const packageJson = require('../package.json');
+const molitActivity = require('./molitActivity');
 
 const app = express();
 app.disable('x-powered-by');
@@ -587,18 +588,19 @@ function validDealYmd(value) {
   return /^\d{6}$/.test(String(value || ''));
 }
 
-async function fetchMolitType({ type, lawdCd, dealYmd, aptName }) {
+async function fetchMolitType({ type, lawdCd, dealYmd, aptName, numOfRows }) {
   const config = MOLIT_TYPES[type];
   if (!config) throw new Error('지원하지 않는 실거래가 유형입니다.');
 
   const serviceKey = normalizeMolitServiceKey(externalApiConfig().molitKey);
   if (!serviceKey) throw new Error('국토부 실거래가 API 키가 없습니다.');
 
+  const rows = Math.max(1, Math.min(1000, Number(numOfRows) || 50));
   const url = new URL(config.url);
   url.searchParams.set('LAWD_CD', lawdCd);
   url.searchParams.set('DEAL_YMD', dealYmd);
   url.searchParams.set('serviceKey', serviceKey);
-  url.searchParams.set('numOfRows', '50');
+  url.searchParams.set('numOfRows', String(rows));
   url.searchParams.set('pageNo', '1');
 
   const controller = new AbortController();
@@ -673,6 +675,138 @@ async function handleMolitTrades(req, res, options = {}) {
 
 app.get('/api/molit/trades', (req, res) => handleMolitTrades(req, res, { scope: 'molit/trades' }));
 app.get('/api/molit/apt-trades', (req, res) => handleMolitTrades(req, res, { scope: 'molit/apt-trades', fixedTradeType: 'apt' }));
+
+// 동네 거래 활발도·주력 수요층: 법정동 단위 최근 N개월(기본 12개월) 실거래를 모아 요약한다.
+const MOLIT_ACTIVITY_DEFAULT_MONTHS = 12;
+const MOLIT_ACTIVITY_MAX_MONTHS = 12;
+const MOLIT_ACTIVITY_CONCURRENCY = 6;
+const MOLIT_ACTIVITY_ROWS_PER_CALL = 500;
+const MOLIT_ACTIVITY_CACHE_TTL_MS = 10 * 60 * 1000;
+const MOLIT_ACTIVITY_CACHE_MAX = 60;
+const molitActivityCache = new Map();
+
+function readMolitActivityCache(key) {
+  const hit = molitActivityCache.get(key);
+  if (!hit) return null;
+  if (Date.now() - hit.at > MOLIT_ACTIVITY_CACHE_TTL_MS) {
+    molitActivityCache.delete(key);
+    return null;
+  }
+  return hit.payload;
+}
+
+function writeMolitActivityCache(key, payload) {
+  if (molitActivityCache.size >= MOLIT_ACTIVITY_CACHE_MAX) {
+    const oldest = molitActivityCache.keys().next().value;
+    if (oldest !== undefined) molitActivityCache.delete(oldest);
+  }
+  molitActivityCache.set(key, { at: Date.now(), payload });
+}
+
+async function fetchMolitActivity({ lawdCd, months, endYmd, tradeType }) {
+  const monthList = molitActivity.recentMonths(endYmd, months);
+  const types = tradeType === 'auto' ? Object.keys(MOLIT_TYPES) : [tradeType];
+  const tasks = [];
+  monthList.forEach((dealYmd) => {
+    types.forEach((type) => tasks.push({ dealYmd, type }));
+  });
+
+  const results = [];
+  let cursor = 0;
+  async function worker() {
+    while (cursor < tasks.length) {
+      const task = tasks[cursor];
+      cursor += 1;
+      try {
+        const fetched = await fetchMolitType({
+          type: task.type,
+          lawdCd,
+          dealYmd: task.dealYmd,
+          aptName: '',
+          numOfRows: MOLIT_ACTIVITY_ROWS_PER_CALL,
+        });
+        results.push({ ...task, ok: true, rawCount: Number(fetched.rawCount || 0), trades: fetched.trades || [] });
+      } catch (_) {
+        results.push({ ...task, ok: false, rawCount: 0, trades: [] });
+      }
+    }
+  }
+  const workers = Array.from({ length: Math.min(MOLIT_ACTIVITY_CONCURRENCY, tasks.length) }, () => worker());
+  await Promise.all(workers);
+
+  const trades = [];
+  results.forEach((result) => {
+    if (!result.ok) return;
+    (result.trades || []).forEach((trade) => {
+      trades.push({ ...trade, tradeType: trade.tradeType || result.type });
+    });
+  });
+  const failedCalls = results.filter((result) => !result.ok).length;
+  const tradeTypes = results.reduce((acc, result) => {
+    const key = result.type;
+    if (!acc[key]) acc[key] = { type: key, label: MOLIT_TYPES[key]?.label || key, rawCount: 0, failedCalls: 0, calls: 0 };
+    acc[key].calls += 1;
+    acc[key].rawCount += result.rawCount || 0;
+    if (!result.ok) acc[key].failedCalls += 1;
+    return acc;
+  }, {});
+
+  return {
+    ok: true,
+    lawdCd,
+    months,
+    endYmd,
+    tradeType,
+    monthList,
+    totalCalls: tasks.length,
+    failedCalls,
+    partial: failedCalls > 0,
+    tradeTypes,
+    summary: molitActivity.summarizeByType(trades, { months: monthList.length }),
+  };
+}
+
+async function handleMolitActivity(req, res) {
+  try {
+    const lawdCd = String(req.query.lawdCd || '').trim();
+    if (!validLawdCd(lawdCd)) return res.status(400).json(errorBody(req, '법정동코드 5자리가 필요합니다.'));
+
+    const monthsRaw = String(req.query.months || '').trim();
+    const months = monthsRaw
+      ? Math.max(1, Math.min(MOLIT_ACTIVITY_MAX_MONTHS, Math.round(Number(monthsRaw))))
+      : MOLIT_ACTIVITY_DEFAULT_MONTHS;
+    if (monthsRaw && !Number.isFinite(Number(monthsRaw))) {
+      return res.status(400).json(errorBody(req, '조회 기간(개월) 값이 올바르지 않습니다.'));
+    }
+
+    const endYmdRaw = String(req.query.endYmd || '').trim();
+    if (endYmdRaw && !validDealYmd(endYmdRaw)) {
+      return res.status(400).json(errorBody(req, '기준 월은 YYYYMM 형식이어야 합니다.'));
+    }
+    const endYmd = endYmdRaw || molitActivity.defaultEndYmd();
+
+    const tradeType = ['auto', 'apt', 'officetel', 'rh'].includes(String(req.query.tradeType || '').trim())
+      ? String(req.query.tradeType).trim()
+      : 'auto';
+
+    const cacheKey = `${lawdCd}|${months}|${endYmd}|${tradeType}`;
+    const cached = readMolitActivityCache(cacheKey);
+    if (cached) return res.json({ ...cached, cached: true, requestId: req.requestId });
+
+    const payload = await fetchMolitActivity({ lawdCd, months, endYmd, tradeType });
+    if (payload.failedCalls >= payload.totalCalls) {
+      logException('molit/activity', req, new Error('모든 실거래가 호출 실패'), { lawdCd, months, endYmd });
+      return res.status(502).json(errorBody(req, '국토부 실거래가 조회 중 오류가 발생했습니다.'));
+    }
+    writeMolitActivityCache(cacheKey, payload);
+    return res.json({ ...payload, cached: false, requestId: req.requestId });
+  } catch (e) {
+    logException('molit/activity', req, e);
+    return res.status(500).json(errorBody(req, '국토부 실거래가 조회 중 오류가 발생했습니다.'));
+  }
+}
+
+app.get('/api/molit/activity', handleMolitActivity);
 
 const ONBID_LIST_BASE_URL = 'https://apis.data.go.kr/B010003/OnbidRlstListSrvc2';
 const ONBID_DETAIL_BASE_URL = 'https://apis.data.go.kr/B010003/OnbidRlstDtlSrvc2';
