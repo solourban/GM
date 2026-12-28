@@ -378,18 +378,42 @@
     `;
   }
 
-  function upsert() {
-    if (activeTab() !== 'bulk') return;
-    const panel = findBulkPanel();
-    if (!panel) return;
+  let lastResultsHtml = '';
+
+  function syncFormState() {
     const input = document.getElementById('v2BulkCases');
     const court = document.getElementById('v2BulkCourt');
     if (input) state.inputText = String(input.value || '').slice(0, 3000);
     if (court) state.selectedCourt = clean(court.value);
-    panel.innerHTML = renderCard();
+  }
+
+  // 입력창이 포커스된 상태에서는 절대 패널 DOM을 교체하지 않는다. 내용이 실제로 바뀐 경우에만 렌더한다.
+  function upsert() {
+    if (activeTab() !== 'bulk') return;
+    const panel = findBulkPanel();
+    if (!panel) return;
+    syncFormState();
+    const active = document.activeElement;
+    const editing = Boolean(active && panel.contains(active) && (active.id === 'v2BulkCases' || active.id === 'v2BulkCourt'));
+    const cardSig = [state.running, state.message, state.restored, state.selectedCourt, state.inputText, state.courts.length].join('|');
+    const hasCard = Boolean(panel.querySelector('#v2BulkCases'));
+    let changed = false;
+    if (!hasCard || (!editing && panel.dataset.bulkCardSignature !== cardSig)) {
+      panel.innerHTML = renderCard();
+      panel.dataset.bulkCardSignature = cardSig;
+      changed = true;
+    }
     const root = resultRoot();
-    if (root) root.innerHTML = renderResults();
-    bindEvents();
+    if (root) {
+      const resultsHtml = renderResults();
+      const rootHasResult = Boolean(root.querySelector(`#${RESULT_ID}`));
+      if (!rootHasResult || resultsHtml !== lastResultsHtml) {
+        lastResultsHtml = resultsHtml;
+        root.innerHTML = renderResults();
+        changed = true;
+      }
+    }
+    if (changed) bindEvents();
     state.rendered = true;
   }
 
@@ -544,10 +568,18 @@
     });
   }
 
+  document.addEventListener('click', (event) => {
+    if (!event.target.closest?.('.v2-tab')) return;
+    window.setTimeout(upsert, 0);
+    window.setTimeout(upsert, 120);
+    window.setTimeout(upsert, 320);
+  }, true);
+
   async function boot() {
     loadBulkState();
     await loadCourts();
-    setInterval(upsert, 700);
+    upsert();
+    window.setTimeout(upsert, 250);
   }
 
   document.addEventListener('DOMContentLoaded', boot);

@@ -157,9 +157,11 @@
 
     const reasons = riskReasons(report);
     const nextSignature = signature(report, reasons);
-    card.className = 'v2-result-card v2-risk-brief-card';
-    card.dataset.workflowStep = 'risk';
     if (card.dataset.signature !== nextSignature) {
+      const hiddenSuffix = card.classList.contains('v2-workflow-card-hidden') ? ' v2-workflow-card-hidden' : '';
+      const nextClass = `v2-result-card v2-risk-brief-card${hiddenSuffix}`;
+      if (card.className !== nextClass) card.className = nextClass;
+      if (card.dataset.workflowStep !== 'risk') card.dataset.workflowStep = 'risk';
       card.innerHTML = renderRiskBriefHtml(report, reasons);
       card.dataset.signature = nextSignature;
       notifyResultChange();

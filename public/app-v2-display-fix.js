@@ -42,8 +42,10 @@
 
   function markBidCard(card, className) {
     if (!card) return;
-    card.className = `v2-result-card ${className}`;
-    card.dataset.workflowStep = 'bid';
+    const hiddenSuffix = card.classList.contains('v2-workflow-card-hidden') ? ' v2-workflow-card-hidden' : '';
+    const nextClass = `v2-result-card ${className}${hiddenSuffix}`;
+    if (card.className !== nextClass) card.className = nextClass;
+    if (card.dataset.workflowStep !== 'bid') card.dataset.workflowStep = 'bid';
   }
 
   function setCardHtml(card, signature, html) {

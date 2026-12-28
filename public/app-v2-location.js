@@ -818,9 +818,11 @@
 
     let card = existing;
     if (card) {
-      card.className = next.className;
-      card.dataset.caseKey = next.dataset.caseKey || '';
-      card.dataset.locationState = next.dataset.locationState || '';
+      const hiddenSuffix = card.classList.contains('v2-workflow-card-hidden') ? ' v2-workflow-card-hidden' : '';
+      const nextClass = `${next.className}${hiddenSuffix}`;
+      if (card.className !== nextClass) card.className = nextClass;
+      if (card.dataset.caseKey !== (next.dataset.caseKey || '')) card.dataset.caseKey = next.dataset.caseKey || '';
+      if (card.dataset.locationState !== (next.dataset.locationState || '')) card.dataset.locationState = next.dataset.locationState || '';
       card.innerHTML = next.innerHTML;
     } else {
       card = next;

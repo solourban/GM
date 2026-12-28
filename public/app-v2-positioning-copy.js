@@ -41,7 +41,8 @@
       saved: '저장 후보는 추천 확정이 아니라 추가 검토 순서를 정하는 참고 목록입니다.',
       onbid: '공매는 경매와 다른 흐름이므로 별도 후보 발굴 채널로 분리해 봅니다.',
     };
-    note.textContent = copyByTab[tab] || copyByTab.search;
+    const nextText = copyByTab[tab] || copyByTab.search;
+    if (note.textContent !== nextText) note.textContent = nextText;
   }
 
   function alignCopy() {

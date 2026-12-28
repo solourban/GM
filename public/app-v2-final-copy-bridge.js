@@ -38,6 +38,46 @@
     return n ? `${Math.round(n).toLocaleString('ko-KR')}원` : '0원';
   }
 
+  function signedWon(value) {
+    const n = Number(value || 0);
+    return Number.isFinite(n) ? `${Math.round(n).toLocaleString('ko-KR')}원` : '-';
+  }
+
+  function ratio(value) {
+    const n = Number(value || 0);
+    return Number.isFinite(n) && n ? `${n.toFixed(1)}%` : '-';
+  }
+
+  // 입찰가 탭에서 바꾼 매매사업자 토글·전용면적·예상 매도가를 포함해 현재 계산 스냅샷을 그대로 요약에 반영한다.
+  function bidPlanLines(report) {
+    let snapshot = null;
+    try {
+      snapshot = window.__auctionBidPlan?.currentSnapshot?.(report) || null;
+    } catch (_) {
+      snapshot = null;
+    }
+    if (!snapshot) return [];
+    const lines = ['', '입찰가·자금 계산:'];
+    if (snapshot.traderModeLabel) lines.push(`- 적용 과세 방식: ${clean(snapshot.traderModeLabel)}`);
+    if (snapshot.plannedBid) lines.push(`- 입찰 예정가: ${money(snapshot.plannedBid)}`);
+    if (snapshot.expectedSalePrice) lines.push(`- 예상 매도가: ${money(snapshot.expectedSalePrice)}`);
+    if (snapshot.isDealerMode) {
+      lines.push(`- 전용면적: ${snapshot.exclusiveArea > 0 ? `${snapshot.exclusiveArea}㎡` : '미입력'}`);
+      lines.push(`- 건물분 부가가치세(추정): ${money(snapshot.buildingVat)}`);
+    }
+    if (snapshot.plannedBid) {
+      lines.push(`- 입찰보증금: ${money(snapshot.bidDeposit)}`);
+      lines.push(`- 입찰가+인수 포함 부담: ${money(snapshot.totalBurden)}`);
+      if (snapshot.totalAcquisitionCost) lines.push(`- 총 취득비용: ${money(snapshot.totalAcquisitionCost)}`);
+      if (snapshot.loanAmount) lines.push(`- 대출 반영액: ${money(snapshot.loanAmount)}`);
+      lines.push(`- 필요 현금: ${money(snapshot.requiredCash)}`);
+      if (snapshot.expectedSalePrice) lines.push(`- 세후수익: ${signedWon(snapshot.afterTaxProfit)}`);
+      if (snapshot.expectedSalePrice && snapshot.requiredCash) lines.push(`- 수익률: ${ratio(snapshot.roi)}`);
+      if (snapshot.message) lines.push(`- 판단: ${clean(snapshot.message)}`);
+    }
+    return lines;
+  }
+
   function riskLabel(level) {
     if (level === 'danger') return '높음';
     if (level === 'warn') return '주의';
@@ -51,7 +91,9 @@
   }
 
   function summarySignature(summary) {
-    return `${summary.length}:${summary.slice(0, 48)}:${summary.slice(-48)}`;
+    let hash = 5381;
+    for (let i = 0; i < summary.length; i += 1) hash = ((hash << 5) + hash + summary.charCodeAt(i)) | 0;
+    return `${summary.length}:${hash}`;
   }
 
   function tradeScopeInfo(judgment, trades) {
@@ -102,6 +144,7 @@
     lines.push(`최저가: ${money(minBid)}`);
     lines.push(`인수 추정금액: ${money(inherited)}`);
     lines.push(`최저가 기준 실질 부담: ${money(minBid + inherited)}`);
+    lines.push(...bidPlanLines(report));
 
     if (judgment?.decision?.label) {
       lines.push('');
@@ -265,6 +308,7 @@
   }
 
   function upsertCard() {
+    if (document.activeElement?.id === TEXTAREA_ID) return;
     const summary = buildSummary();
     const existing = document.getElementById(CARD_ID);
     if (!summary) {

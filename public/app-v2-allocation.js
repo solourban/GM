@@ -129,10 +129,13 @@
     `;
   }
 
+  let lastAllocationHtml = '';
+
   function renderAllocationCard() {
     const s = state();
     const report = s?.report;
     if (!report) {
+      lastAllocationHtml = '';
       document.getElementById('allocationExplainCard')?.remove();
       return;
     }
@@ -152,7 +155,7 @@
     const surplus = Number(report?.baedang?.surplus || 0);
     const inheritedTotal = Number(report?.inherited?.total || 0);
 
-    card.innerHTML = `
+    const html = `
       <span class="v2-badge">계산 근거</span>
       <h3>배당·인수금액 계산 근거</h3>
       <p class="v2-note">현재 입력값과 최저가 기준으로 단순 시뮬레이션한 결과입니다. 실제 배당표, 집행비용, 배당순위에 따라 달라질 수 있습니다.</p>
@@ -175,6 +178,9 @@
 
       <p class="v2-note">특히 대항력 있는 임차인은 배당에서 보증금 전액을 받지 못하면 미배당 잔액이 매수인에게 인수될 수 있습니다.</p>
     `;
+    if (html === lastAllocationHtml) return;
+    lastAllocationHtml = html;
+    card.innerHTML = html;
   }
 
   setInterval(renderAllocationCard, 500);

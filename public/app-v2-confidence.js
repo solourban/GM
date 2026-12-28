@@ -149,16 +149,21 @@
     `;
   }
 
+  let lastConfidenceHtml = '';
+
   function upsertConfidenceCard() {
     const state = appState();
     const existing = document.getElementById(CARD_ID);
     if (!state?.report) {
+      lastConfidenceHtml = '';
       existing?.remove();
       return;
     }
     const anchor = findAnchor();
     if (!anchor) return;
     const html = renderCard(qualitySnapshot());
+    if (existing && html === lastConfidenceHtml) return;
+    lastConfidenceHtml = html;
     if (existing) existing.outerHTML = html;
     else anchor.insertAdjacentHTML('afterend', html);
   }

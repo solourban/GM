@@ -145,16 +145,21 @@
     `;
   }
 
+  let lastSyncHtml = '';
+
   function upsertCard() {
     const state = appState();
     const existing = document.getElementById(CARD_ID);
     if (!state?.report) {
+      lastSyncHtml = '';
       existing?.remove();
       return;
     }
     const anchor = findAnchor();
     if (!anchor) return;
     const html = renderCard(snapshot());
+    if (existing && html === lastSyncHtml) return;
+    lastSyncHtml = html;
     if (existing) existing.outerHTML = html;
     else anchor.insertAdjacentHTML('afterend', html);
   }

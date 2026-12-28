@@ -370,8 +370,11 @@
     document.getElementById('v2SavedTopFiveCard')?.remove();
   }
 
+  let lastStackHtml = '';
+
   function upsertCard() {
     if (activeTab() !== 'date') {
+      lastStackHtml = '';
       removeRenderedCards();
       return;
     }
@@ -380,14 +383,17 @@
     if (!root) return;
 
     const existing = root.querySelector('#v2CandidateStackCard');
-    document.getElementById('v2CandidateRankingCard')?.remove();
-    document.getElementById('v2SavedCandidateCard')?.remove();
-    document.getElementById('v2SavedTopFiveCard')?.remove();
+    ['v2CandidateRankingCard', 'v2SavedCandidateCard', 'v2SavedTopFiveCard'].forEach((id) => {
+      document.getElementById(id)?.remove();
+    });
 
+    const html = renderCard();
+    if (existing && html === lastStackHtml) return;
+    lastStackHtml = html;
     if (!existing) {
       root.insertAdjacentHTML('beforeend', renderCard());
     } else {
-      existing.outerHTML = renderCard();
+      existing.outerHTML = html;
     }
 
     bindCardEvents();

@@ -163,6 +163,9 @@
     const hasUsefulData = hasManualValue(manual) || Boolean(s.report);
     if (!hasUsefulData) return;
 
+    const contentKey = JSON.stringify({ identity, manual, report: s.report || null, validationWarnings: Array.isArray(s.validationWarnings) ? s.validationWarnings.filter(clean) : [] });
+    if (s.__persistLastSavedKey === identity.key && s.__persistLastSavedContent === contentKey) return;
+
     const payload = {
       schemaVersion: SCHEMA_VERSION,
       savedAt: new Date().toISOString(),
@@ -174,6 +177,8 @@
 
     try {
       localStorage.setItem(identity.key, JSON.stringify(payload));
+      s.__persistLastSavedKey = identity.key;
+      s.__persistLastSavedContent = contentKey;
     } catch (_) {
       // 저장 실패는 화면 기능을 막지 않는다.
     }
@@ -272,13 +277,13 @@
     }
 
     const saved = loadCaseState(key);
+    let nextText = '입력값은 법원·연도·사건번호 기준으로 자동 저장됩니다. 다른 사건 입력값은 표시하지 않습니다.';
     if (saved?.savedAt) {
       const date = new Date(saved.savedAt);
       const label = Number.isNaN(date.getTime()) ? '이전 입력값 저장됨' : `${date.toLocaleString('ko-KR')} 저장됨`;
-      status.textContent = `입력값은 법원·연도·사건번호 기준으로 자동 저장됩니다. 다른 사건 입력값은 표시하지 않습니다. 최근 저장: ${label}`;
-    } else {
-      status.textContent = '입력값은 법원·연도·사건번호 기준으로 자동 저장됩니다. 다른 사건 입력값은 표시하지 않습니다.';
+      nextText = `입력값은 법원·연도·사건번호 기준으로 자동 저장됩니다. 다른 사건 입력값은 표시하지 않습니다. 최근 저장: ${label}`;
     }
+    if (status.textContent !== nextText) status.textContent = nextText;
   }
 
   function removeResetButtonIfExists() {
