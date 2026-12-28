@@ -278,6 +278,8 @@
     }
   }
 
+  let lastSourceHtml = '';
+
   function upsertSourceCard() {
     const panel = findSearchPanel();
     const root = resultRoot();
@@ -286,19 +288,24 @@
     const candidate = loadCandidate();
     const existing = document.getElementById('v2DateSourceCard');
     if (!isSearchActive()) {
-      existing?.remove();
+      lastSourceHtml = '';
+      if (existing) existing.remove();
       return;
     }
     if (!candidate?.caseNo) {
-      existing?.remove();
+      lastSourceHtml = '';
+      if (existing) existing.remove();
       return;
     }
 
     const activeMemo = document.activeElement?.id === 'v2DateCandidateMemo';
+    const html = renderCard(candidate);
     if (!existing) {
+      lastSourceHtml = html;
       root.insertAdjacentHTML('afterbegin', renderCard(candidate));
-    } else if (!activeMemo) {
-      existing.outerHTML = renderCard(candidate);
+    } else if (!activeMemo && html !== lastSourceHtml) {
+      lastSourceHtml = html;
+      existing.outerHTML = html;
     }
 
     const clearButton = document.getElementById('v2ClearDateSourceBtn');

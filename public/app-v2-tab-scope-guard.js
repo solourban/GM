@@ -78,8 +78,8 @@
 
   function renameDateResetButtons() {
     document.querySelectorAll('#v2ClearCandidateStackBtn').forEach((button) => {
-      button.textContent = '매각기일 후보 초기화';
-      button.setAttribute('aria-label', '매각기일 후보 초기화');
+      if (button.textContent !== '매각기일 후보 초기화') button.textContent = '매각기일 후보 초기화';
+      if (button.getAttribute('aria-label') !== '매각기일 후보 초기화') button.setAttribute('aria-label', '매각기일 후보 초기화');
     });
   }
 
@@ -161,8 +161,8 @@
     }
 
     if (statusCard.dataset.open !== '1') {
-      statusCard.hidden = true;
-      toggle.textContent = '연동 상태 보기';
+      if (!statusCard.hidden) statusCard.hidden = true;
+      if (toggle.textContent !== '연동 상태 보기') toggle.textContent = '연동 상태 보기';
     }
   }
 
@@ -170,12 +170,19 @@
     if (activeTab() !== 'search') document.getElementById(SERVICE_TOGGLE_ID)?.remove();
   }
 
+  let ticking = false;
   function tick() {
-    scopeFeatureCards();
-    renameDateResetButtons();
-    ensureNextStepResetControl();
-    ensureServiceStatusToggle();
-    cleanupServiceToggle();
+    if (ticking) return;
+    ticking = true;
+    try {
+      scopeFeatureCards();
+      renameDateResetButtons();
+      ensureNextStepResetControl();
+      ensureServiceStatusToggle();
+      cleanupServiceToggle();
+    } finally {
+      ticking = false;
+    }
   }
 
   let pending = false;

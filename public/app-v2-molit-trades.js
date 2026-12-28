@@ -632,7 +632,7 @@
           ${renderActivityBins('전용면적대 분포', summary.areaBins || [], summary.areaMode?.key)}
         </div>
         ${renderMismatchBlock(summary)}
-        ${data.partial ? '<p class="v2-note">일부 월·유형 조회가 실패해 표본이 실제보다 적을 수 있습니다.</p>' : ''}
+        ${data.partial ? `<p class="v2-note">일부 월·유형 조회가 실패해 표본이 실제보다 적을 수 있습니다.${Number(data.totalCalls) > 0 ? ` (${esc(Number(data.failedCalls || 0))}/${esc(Number(data.totalCalls))}회 실패)` : ''}${data.stale ? ' 직전 조회 성공값을 표시합니다.' : ''}</p>` : ''}
       </section>
     `;
   }
@@ -734,12 +734,20 @@
     `;
   }
 
+  let lastInsertedHtml = '';
+
   function insertAfterAnchor(html) {
     const anchor = findAnchor();
     if (!anchor) return;
     const existing = document.getElementById(CARD_ID);
-    if (existing) existing.outerHTML = html;
-    else anchor.insertAdjacentHTML('afterend', html);
+    if (existing) {
+      if (html === lastInsertedHtml) return;
+      lastInsertedHtml = html;
+      existing.outerHTML = html;
+    } else {
+      lastInsertedHtml = html;
+      anchor.insertAdjacentHTML('afterend', html);
+    }
   }
 
   let lastKey = '';
@@ -756,6 +764,7 @@
       existing?.remove();
       clearTradeResult();
       lastKey = '';
+      lastInsertedHtml = '';
       lastActivity = null;
       activityPendingKey = '';
       return;

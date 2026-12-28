@@ -973,6 +973,38 @@
     }
   }
 
+  // PICK의 '상세 분석·입찰가 보기'는 직전 활성 단계와 관계없이 항상 입찰가 단계로 연다.
+  function focusWorkflowStep(targetStep = 'bid', options = {}) {
+    const expectedCaseNo = normalizeCaseNo(options.caseNo || '');
+    const maxWaitMs = Number(options.maxWaitMs || 20000);
+    const startedAt = Date.now();
+    const tryMove = () => {
+      const st = appState();
+      const stepApi = window.__auctionWorkflowShell;
+      if (!stepApi?.moveTo) return false;
+      const step = targetStep || 'bid';
+      const anchorsByStep = { bid: ['v2BiddingSummaryCard', 'v2BidRangeCard', 'v2FundingReviewCard', 'v2PreBidChecklistCard', 'v2BidPlanCard'], input: ['step2InputCard'] };
+      const anchors = anchorsByStep[step] || [];
+      const anchorReady = !anchors.length || anchors.some((id) => document.getElementById(id));
+      const currentKey = clean(st?.raw?.caseNo || st?.raw?.basic?.['사건번호'] || st?.report?.case || st?.report?.caseNo || '');
+      const caseReady = options.requireCase === false || !expectedCaseNo || normalizeCaseNo(currentKey) === expectedCaseNo;
+      if (caseReady && anchorReady) {
+        stepApi.moveTo(step);
+        return true;
+      }
+      return false;
+    };
+    if (tryMove()) return;
+    const timer = window.setInterval(() => {
+      if (tryMove()) {
+        window.clearInterval(timer);
+        return;
+      }
+      const st = appState();
+      if (Date.now() - startedAt >= maxWaitMs || st?.status === 'error') window.clearInterval(timer);
+    }, 150);
+  }
+
   function openCase(button) {
     const caseNo = clean(button.dataset.pickOpen || '');
     const court = clean(button.dataset.pickCourt || '');
@@ -995,10 +1027,14 @@
         ? '오늘의 PICK 물건의 상세 분석으로 이동했습니다.'
         : '오늘의 PICK 물건을 물건 검색 탭으로 옮겨 기본정보 조회를 시작합니다.',
     });
-    if (alreadyLoaded) return;
+    if (alreadyLoaded) {
+      window.setTimeout(() => focusWorkflowStep('bid', { caseNo, requireCase: false }), 0);
+      return;
+    }
     window.setTimeout(() => {
       const serialEl = document.getElementById('saSerV2');
       if (serialEl && clean(serialEl.value) === serial) document.getElementById('btnFetchV2')?.click();
+      focusWorkflowStep('bid', { caseNo });
     }, 220);
   }
 

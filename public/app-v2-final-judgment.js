@@ -247,7 +247,7 @@
       minBid,
       minBidText: money(minBid),
       inheritedTotal,
-      inheritedTotalText: money(inheritedTotal),
+      inheritedTotalText: inheritedTotal > 0 ? money(inheritedTotal) : '0원',
       minBidBurden: minBid + inheritedTotal,
       minBidBurdenText: money(minBid + inheritedTotal),
       tradeCount: count,
@@ -339,12 +339,17 @@
     `;
   }
 
+  let lastFinalHtml = '';
+  let lastFinalSnapshotJson = '';
+
   function upsertFinalJudgment() {
     const currentReport = report();
     const anchor = findAnchor();
     const existing = document.getElementById(CARD_ID);
 
     if (!currentReport || !anchor) {
+      lastFinalHtml = '';
+      lastFinalSnapshotJson = '';
       existing?.remove();
       clearFinalJudgment();
       return;
@@ -353,9 +358,15 @@
     const location = loadJson(LOCATION_STORAGE_KEY);
     const trades = loadJson(TRADE_STORAGE_KEY);
     const snapshot = buildSnapshot(currentReport, location, trades);
-    saveFinalJudgment(snapshot);
+    const snapshotJson = JSON.stringify({ ...snapshot, savedAt: undefined });
+    if (snapshotJson !== lastFinalSnapshotJson) {
+      lastFinalSnapshotJson = snapshotJson;
+      saveFinalJudgment(snapshot);
+    }
     const html = renderCard(currentReport, location, trades);
 
+    if (existing && html === lastFinalHtml) return;
+    lastFinalHtml = html;
     if (existing) existing.outerHTML = html;
     else anchor.insertAdjacentHTML('afterend', html);
   }

@@ -679,16 +679,25 @@ app.get('/api/molit/apt-trades', (req, res) => handleMolitTrades(req, res, { sco
 // 동네 거래 활발도·주력 수요층: 법정동 단위 최근 N개월(기본 12개월) 실거래를 모아 요약한다.
 const MOLIT_ACTIVITY_DEFAULT_MONTHS = 12;
 const MOLIT_ACTIVITY_MAX_MONTHS = 12;
-const MOLIT_ACTIVITY_CONCURRENCY = 6;
+const MOLIT_ACTIVITY_CONCURRENCY = 9;
 const MOLIT_ACTIVITY_ROWS_PER_CALL = 500;
 const MOLIT_ACTIVITY_CACHE_TTL_MS = 10 * 60 * 1000;
+const MOLIT_ACTIVITY_STALE_TTL_MS = 60 * 60 * 1000;
 const MOLIT_ACTIVITY_CACHE_MAX = 60;
 const molitActivityCache = new Map();
 
 function readMolitActivityCache(key) {
   const hit = molitActivityCache.get(key);
   if (!hit) return null;
-  if (Date.now() - hit.at > MOLIT_ACTIVITY_CACHE_TTL_MS) {
+  if (Date.now() - hit.at > MOLIT_ACTIVITY_CACHE_TTL_MS) return null;
+  return hit.payload;
+}
+
+// 신선 캐시가 만료됐거나 첫 조회가 실패했을 때, 1시간 이내 직전 성공값을 부분 실패 안내용으로 돌려준다.
+function readStaleMolitActivityCache(key) {
+  const hit = molitActivityCache.get(key);
+  if (!hit) return null;
+  if (Date.now() - hit.at > MOLIT_ACTIVITY_STALE_TTL_MS) {
     molitActivityCache.delete(key);
     return null;
   }
@@ -795,8 +804,12 @@ async function handleMolitActivity(req, res) {
 
     const payload = await fetchMolitActivity({ lawdCd, months, endYmd, tradeType });
     if (payload.failedCalls >= payload.totalCalls) {
+      const stale = readStaleMolitActivityCache(cacheKey);
+      if (stale) {
+        return res.json({ ...stale, cached: true, stale: true, partial: true, requestId: req.requestId });
+      }
       logException('molit/activity', req, new Error('모든 실거래가 호출 실패'), { lawdCd, months, endYmd });
-      return res.status(502).json(errorBody(req, '국토부 실거래가 조회 중 오류가 발생했습니다.'));
+      return res.status(502).json(errorBody(req, '국토부 실거래가 조회 중 오류가 발생했습니다. 잠시 후 다시 시도하세요.'));
     }
     writeMolitActivityCache(cacheKey, payload);
     return res.json({ ...payload, cached: false, requestId: req.requestId });
@@ -1133,15 +1146,33 @@ function onbidQueryDiagnostic(filters, items, totalCount, meta = {}) {
   };
 }
 
-async function fetchOnbid(endpoint, params, serviceKey) {
+const ONBID_FETCH_TIMEOUT_MS = 15_000;
+const ONBID_DETAIL_ATTEMPT_TIMEOUT_MS = 9_000;
+const ONBID_DETAIL_RETRY_DELAY_MS = 400;
+
+function isRetryableOnbidError(error) {
+  if (!error) return false;
+  const message = String(error.message || '');
+  if (message.includes('시간 초과')) return true;
+  if (error.isOnbidUpstream) {
+    const status = Number(error?.upstream?.status || 0);
+    const resultCode = String(error?.upstream?.resultCode || '').trim();
+    return status >= 500 || (status === 0 && !resultCode);
+  }
+  // fetch 단계의 네트워크 오류(AbortError 외 TypeError 등)는 일시 장애일 수 있어 재시도한다.
+  return true;
+}
+
+async function fetchOnbid(endpoint, params, serviceKey, options = {}) {
   const url = new URL(endpoint);
   url.searchParams.set('serviceKey', serviceKey);
   Object.entries(params || {}).forEach(([key, value]) => {
     if (value !== undefined && value !== null && value !== '') url.searchParams.set(key, value);
   });
 
+  const timeoutMs = Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : ONBID_FETCH_TIMEOUT_MS;
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 15_000);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const res = await fetch(url.toString(), {
       signal: controller.signal,
@@ -1188,6 +1219,23 @@ async function fetchOnbid(endpoint, params, serviceKey) {
   } finally {
     clearTimeout(timer);
   }
+}
+
+// 온비드가 간헐적으로 응답을 붙잡는 경우(15초 타임아웃)를 줄이기 위해 짧은 백오프로 1회 자동 재시도한다.
+async function fetchOnbidWithRetry(endpoint, params, serviceKey, options = {}) {
+  const attempts = Math.max(1, Math.min(2, Number(options.attempts) || 2));
+  const retryDelayMs = Number(options.retryDelayMs) >= 0 ? Number(options.retryDelayMs) : ONBID_DETAIL_RETRY_DELAY_MS;
+  let lastError;
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    try {
+      return await fetchOnbid(endpoint, params, serviceKey, options);
+    } catch (error) {
+      lastError = error;
+      if (attempt >= attempts || !isRetryableOnbidError(error)) throw error;
+      await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
+    }
+  }
+  throw lastError;
 }
 
 async function fetchOnbidListPages(endpoint, baseParams, pvctTrgtYn, serviceKey) {
@@ -1307,18 +1355,26 @@ app.get('/api/onbid/detail', async (req, res) => {
     const pbctNo = sanitizeOnbidParam(req.query.pbctNo || req.query.pbctCdtnNo, 40);
     if (!cltrNo && !plnmNo) return res.status(400).json(errorBody(req, '온비드 상세 조회에 필요한 물건번호가 없습니다.'));
 
-    const payload = await fetchOnbid(ONBID_DETAIL_ENDPOINT, {
+    const detailParams = {
       pageNo: '1',
       numOfRows: '10',
       resultType: 'json',
       cltrMngNo: cltrNo || plnmNo,
       pbctCdtnNo: pbctNo,
-    }, key);
+    };
+    const payload = await fetchOnbidWithRetry(ONBID_DETAIL_ENDPOINT, detailParams, key, {
+      timeoutMs: ONBID_DETAIL_ATTEMPT_TIMEOUT_MS,
+      attempts: 2,
+    });
 
     const items = onbidItemsFromResponse(payload).map(normalizeOnbidDetailItem);
     return res.json({ ok: true, count: items.length, item: items[0] || null, detail: items[0] || null, items, requestId: req.requestId });
   } catch (e) {
     logException('onbid/detail', req, e);
+    const diagnostic = safeOnbidDiagnostic(e);
+    if (String(e?.message || '').includes('시간 초과')) {
+      return res.status(502).json(errorBody(req, '온비드 상세 응답이 지연되어 자동 재시도 후에도 불러오지 못했습니다. 잠시 후 다시 시도하세요.', { upstream: diagnostic }));
+    }
     return res.status(502).json(errorBody(req, '온비드 상세 조회 중 오류가 발생했습니다.', { upstream: safeOnbidDiagnostic(e) }));
   }
 });

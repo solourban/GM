@@ -176,8 +176,12 @@
     const analysis = document.getElementById('analysisCard');
     if (!analysis) return;
 
+    const warningHtml = `<h3>입력값 경고</h3><p class="v2-note">분석은 실행했지만 아래 항목은 결과 신뢰도에 영향을 줄 수 있습니다.</p><ul class="v2-analysis-list">${warnings.map((msg) => `<li>${esc(msg)}</li>`).join('')}</ul>`;
     if (old) {
-      old.innerHTML = `<h3>입력값 경고</h3><p class="v2-note">분석은 실행했지만 아래 항목은 결과 신뢰도에 영향을 줄 수 있습니다.</p><ul class="v2-analysis-list">${warnings.map((msg) => `<li>${esc(msg)}</li>`).join('')}</ul>`;
+      if (old.dataset.warningHtml !== warningHtml) {
+        old.dataset.warningHtml = warningHtml;
+        old.innerHTML = warningHtml;
+      }
       return;
     }
 
@@ -185,7 +189,8 @@
     box.id = 'v2AnalyzeWarningKeepMessage';
     box.className = 'v2-result-card';
     box.style.borderLeft = '4px solid #d97706';
-    box.innerHTML = `<h3>입력값 경고</h3><p class="v2-note">분석은 실행했지만 아래 항목은 결과 신뢰도에 영향을 줄 수 있습니다.</p><ul class="v2-analysis-list">${warnings.map((msg) => `<li>${esc(msg)}</li>`).join('')}</ul>`;
+    box.dataset.warningHtml = warningHtml;
+    box.innerHTML = warningHtml;
     analysis.parentNode.insertBefore(box, analysis);
   }
 
@@ -220,7 +225,10 @@
       card.querySelectorAll('.v2-info').forEach((info) => {
         const key = info.querySelector('.k')?.textContent?.trim();
         const value = info.querySelector('.v');
-        if (key === '임차인 입력' && value) value.textContent = `${actualCount}명`;
+        if (key === '임차인 입력' && value) {
+          const nextText = `${actualCount}명`;
+          if (value.textContent !== nextText) value.textContent = nextText;
+        }
       });
     });
   }

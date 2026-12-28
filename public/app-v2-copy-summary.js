@@ -542,6 +542,8 @@
     return ok;
   }
 
+  let lastCopyCardHtml = '';
+
   function upsertCopyCard() {
     const report = state()?.report;
     const checklist = document.getElementById('v2PreBidChecklistCard');
@@ -550,6 +552,7 @@
     const anchor = checklist || funding || summary;
 
     if (!report || !anchor) {
+      lastCopyCardHtml = '';
       document.getElementById('v2CopySummaryCard')?.remove();
       return;
     }
@@ -560,6 +563,7 @@
       card.id = 'v2CopySummaryCard';
       card.className = 'v2-card';
       anchor.parentNode.insertBefore(card, anchor.nextSibling);
+      lastCopyCardHtml = '';
     }
 
     if (!card.dataset.resultOrderIndex && card.previousElementSibling !== anchor) {
@@ -570,9 +574,10 @@
     if (currentCaseKey !== copyStatusCaseKey) {
       copyStatusCaseKey = currentCaseKey;
       copyStatusText = '';
+      lastCopyCardHtml = '';
     }
 
-    card.innerHTML = `
+    const html = `
       <span class="v2-badge">요약 복사</span>
       <h3>입찰 검토 요약 복사</h3>
       <p class="v2-note">현재 권리분석 결과를 메모장, 카톡, 노션 등에 붙여넣기 쉬운 형태로 복사합니다.</p>
@@ -581,6 +586,9 @@
         <span class="v2-note" id="v2CopySummaryStatus">${esc(copyStatusText)}</span>
       </div>
     `;
+    if (html === lastCopyCardHtml && card.querySelector('#v2CopySummaryBtn')) return;
+    lastCopyCardHtml = html;
+    card.innerHTML = html;
 
     const button = card.querySelector('#v2CopySummaryBtn');
     const initialStatus = card.querySelector('#v2CopySummaryStatus');

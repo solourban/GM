@@ -889,7 +889,9 @@
 
   function setText(card, key, value) {
     const el = card.querySelector(`[data-bid-plan="${key}"]`);
-    if (el) el.textContent = value;
+    if (!el) return;
+    const next = String(value ?? '');
+    if (el.textContent !== next) el.textContent = next;
   }
 
   function taxModeNoteText(snapshot) {
@@ -957,8 +959,17 @@
   function updateCalculated(card, report) {
     const plan = readPlanFromCard(card, loadPlan(report));
     const snapshot = computePlan(plan, report);
-    savePlan(report, plan);
     card.__bidPlanSnapshot = snapshot;
+    const calcSignature = JSON.stringify([
+      caseKey(report),
+      plan,
+      reportNumbers(report),
+      snapshot.tradeSuggestion?.avgWon || 0,
+      snapshot.tradeSuggestion?.label || '',
+    ]);
+    if (card.dataset.calcSignature === calcSignature) return snapshot;
+    card.dataset.calcSignature = calcSignature;
+    savePlan(report, plan);
 
     setText(card, 'deposit', won(snapshot.bidDeposit));
     setText(card, 'acquisitionTax', won(snapshot.acquisitionTax));
@@ -1003,11 +1014,18 @@
     setText(card, 'taxModeNote', taxModeNoteText(snapshot));
     card.querySelectorAll('[data-bid-mode]').forEach((btn) => {
       const active = btn.dataset.bidMode === snapshot.traderMode;
-      btn.classList.toggle('active', active);
-      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+      if (btn.classList.contains('active') !== active) btn.classList.toggle('active', active);
+      const pressed = active ? 'true' : 'false';
+      if (btn.getAttribute('aria-pressed') !== pressed) btn.setAttribute('aria-pressed', pressed);
     });
     const simEl = card.querySelector('#v2BidSimulatorTable');
-    if (simEl) simEl.innerHTML = renderBidSimulatorHtml(snapshot.bidSimulator);
+    if (simEl) {
+      const simHtml = renderBidSimulatorHtml(snapshot.bidSimulator);
+      if (simEl.dataset.simHtml !== simHtml) {
+        simEl.dataset.simHtml = simHtml;
+        simEl.innerHTML = simHtml;
+      }
+    }
     setText(card, 'incomeTax', won(snapshot.incomeTax));
     setText(card, 'localIncomeTax', won(snapshot.localIncomeTax));
     setText(card, 'totalTax', won(snapshot.totalTax));
@@ -1045,7 +1063,13 @@
     setText(card, 'maxBidBreakEvenSalePrice', snapshot.breakEvenSalePriceSolved ? won(snapshot.breakEvenSalePriceSolved) : '-');
 
     const notesEl = card.querySelector('.v2-bid-tax-notes');
-    if (notesEl) notesEl.innerHTML = (snapshot.taxAssumptionNotes || []).map((note) => `<li>${esc(note)}</li>`).join('');
+    if (notesEl) {
+      const notesHtml = (snapshot.taxAssumptionNotes || []).map((note) => `<li>${esc(note)}</li>`).join('');
+      if (notesEl.dataset.notesHtml !== notesHtml) {
+        notesEl.dataset.notesHtml = notesHtml;
+        notesEl.innerHTML = notesHtml;
+      }
+    }
 
     const tradeButton = card.querySelector('[data-bid-suggest="trade"]');
     if (tradeButton) {
@@ -1341,8 +1365,8 @@
       card.id = 'v2BidPlanCard';
       anchor.parentNode.insertBefore(card, anchor.nextSibling);
     }
-    card.className = 'v2-result-card v2-bid-plan-card';
-    card.dataset.workflowStep = 'bid';
+    if (card.className !== 'v2-result-card v2-bid-plan-card') card.className = 'v2-result-card v2-bid-plan-card';
+    if (card.dataset.workflowStep !== 'bid') card.dataset.workflowStep = 'bid';
 
     if (!card.dataset.resultOrderIndex && card.previousElementSibling !== anchor) {
       anchor.parentNode.insertBefore(card, anchor.nextSibling);

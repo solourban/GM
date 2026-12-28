@@ -43,6 +43,8 @@
 
   let activeStep = 'basic';
   let syncFrame = 0;
+  let applying = false;
+  let lastNotifyKey = '';
 
   const clean = (value) => String(value ?? '').replace(/\s+/g, ' ').trim();
 
@@ -111,11 +113,11 @@
   function classifyCard(card) {
     const step = stepForCard(card);
     if (!step) {
-      delete card.dataset.workflowManaged;
+      if (card.dataset.workflowManaged) delete card.dataset.workflowManaged;
       return '';
     }
-    card.dataset.workflowManaged = '1';
-    card.dataset.workflowStep = step;
+    if (card.dataset.workflowManaged !== '1') card.dataset.workflowManaged = '1';
+    if (card.dataset.workflowStep !== step) card.dataset.workflowStep = step;
     return step;
   }
 
@@ -125,16 +127,19 @@
 
   function setCardVisibility(card, step = stepForCard(card)) {
     if (!step) {
-      card.hidden = false;
-      card.classList.remove(HIDDEN_CLASS);
-      card.removeAttribute('aria-hidden');
+      if (card.hidden) card.hidden = false;
+      if (card.classList.contains(HIDDEN_CLASS)) card.classList.remove(HIDDEN_CLASS);
+      if (card.hasAttribute('aria-hidden')) card.removeAttribute('aria-hidden');
       return;
     }
     const isVisible = step === activeStep;
-    card.hidden = !isVisible;
-    card.classList.toggle(HIDDEN_CLASS, !isVisible);
-    if (isVisible) card.removeAttribute('aria-hidden');
-    else card.setAttribute('aria-hidden', 'true');
+    if (card.hidden !== !isVisible) card.hidden = !isVisible;
+    if (card.classList.contains(HIDDEN_CLASS) !== !isVisible) card.classList.toggle(HIDDEN_CLASS, !isVisible);
+    if (isVisible) {
+      if (card.hasAttribute('aria-hidden')) card.removeAttribute('aria-hidden');
+    } else if (card.getAttribute('aria-hidden') !== 'true') {
+      card.setAttribute('aria-hidden', 'true');
+    }
   }
 
   function applyStepVisibility() {
@@ -158,7 +163,12 @@
     const existing = emptyState();
     const step = stepById(activeStep);
     if (!card || !hasCase() || activeStep === 'basic' || activeCards().length) {
-      existing?.remove();
+      if (existing) existing.remove();
+      return;
+    }
+
+    if (existing && existing.dataset.workflowEmptyState === activeStep && existing.querySelector('h3')) {
+      if (existing.previousElementSibling !== card) card.insertAdjacentElement('afterend', existing);
       return;
     }
 
@@ -385,41 +395,68 @@
     });
   }
 
+  function shellSignature() {
+    const summarySig = JSON.stringify(summaryData());
+    const tabsSig = STEPS.map((step) => {
+      const available = hasCase() || Boolean(anchorFor(step));
+      return `${step.id}:${step.id === activeStep ? 1 : 0}:${available ? 1 : 0}`;
+    }).join(',');
+    return `${summarySig}||${tabsSig}||${activeStep}`;
+  }
+
   function applyShell() {
     syncFrame = 0;
+    if (applying) return;
     const resultRoot = root();
     if (!resultRoot) return;
-    if (!hasCase()) {
-      shell()?.remove();
-      emptyState()?.remove();
-      resultCards().forEach((card) => {
-        card.hidden = false;
-        card.classList.remove(HIDDEN_CLASS);
-        card.removeAttribute('aria-hidden');
-      });
-      return;
-    }
+    applying = true;
+    try {
+      if (!hasCase()) {
+        const existingShell = shell();
+        if (existingShell) existingShell.remove();
+        const existingEmpty = emptyState();
+        if (existingEmpty) existingEmpty.remove();
+        resultCards().forEach((card) => {
+          if (card.hidden) card.hidden = false;
+          if (card.classList.contains(HIDDEN_CLASS)) card.classList.remove(HIDDEN_CLASS);
+          if (card.hasAttribute('aria-hidden')) card.removeAttribute('aria-hidden');
+        });
+        lastNotifyKey = '';
+        return;
+      }
 
-    injectStyles();
-    let card = shell();
-    if (!card) {
-      card = document.createElement('section');
-      card.id = SHELL_ID;
-      card.className = 'v2-result-card v2-workflow-shell';
-      resultRoot.insertBefore(card, resultRoot.firstChild || null);
-    } else if (card.parentNode !== resultRoot) {
-      resultRoot.insertBefore(card, resultRoot.firstChild || null);
-    } else if (card !== resultRoot.firstElementChild) {
-      resultRoot.insertBefore(card, resultRoot.firstChild || null);
-    }
+      injectStyles();
+      let card = shell();
+      if (!card) {
+        card = document.createElement('section');
+        card.id = SHELL_ID;
+        card.className = 'v2-result-card v2-workflow-shell';
+        resultRoot.insertBefore(card, resultRoot.firstChild || null);
+      } else if (card.parentNode !== resultRoot) {
+        resultRoot.insertBefore(card, resultRoot.firstChild || null);
+      } else if (card !== resultRoot.firstElementChild) {
+        resultRoot.insertBefore(card, resultRoot.firstChild || null);
+      }
 
-    classifyCards();
-    if (!stepById(activeStep)) activeStep = 'basic';
-    card.innerHTML = renderShell();
-    bindShell(card);
-    applyStepVisibility();
-    syncEmptyState();
-    notifyStepChange('apply-shell');
+      classifyCards();
+      if (!stepById(activeStep)) activeStep = 'basic';
+      const nextSignature = shellSignature();
+      if (!card.querySelector(`#${TABS_ID}`) || card.dataset.shellSignature !== nextSignature) {
+        card.dataset.shellSignature = nextSignature;
+        card.innerHTML = renderShell();
+      }
+      bindShell(card);
+      applyStepVisibility();
+      syncEmptyState();
+      const visibleIds = resultCards().filter((c) => !c.hidden).map((c) => c.id || '(basic)').join(',');
+      const notifyKey = `${activeStep}|${visibleIds}`;
+      if (notifyKey !== lastNotifyKey) {
+        lastNotifyKey = notifyKey;
+        notifyStepChange('apply-shell');
+      }
+    } finally {
+      applying = false;
+    }
   }
 
   function syncShell(options = {}) {
@@ -427,6 +464,10 @@
       if (syncFrame) {
         window.cancelAnimationFrame(syncFrame);
         syncFrame = 0;
+      }
+      if (applying) {
+        syncFrame = window.requestAnimationFrame(applyShell);
+        return;
       }
       applyShell();
       return;
@@ -438,6 +479,7 @@
   function moveTo(stepId) {
     const step = stepById(stepId);
     activeStep = step.id;
+    lastNotifyKey = '';
     ensureStepContent(step);
     syncShell({ immediate: true });
     const target = anchorFor(step) || emptyState() || shell();
@@ -454,6 +496,10 @@
     if (!resultRoot || resultRoot.dataset.workflowObserved === '1' || !window.MutationObserver) return;
     resultRoot.dataset.workflowObserved = '1';
     const observer = new MutationObserver((records) => {
+      if (applying) return;
+      const relevant = records.some((record) => Array.from(record.addedNodes || []).some(isResultCard)
+        || Array.from(record.removedNodes || []).some(isResultCard));
+      if (!relevant) return;
       primeAddedCards(records);
       syncShell({ immediate: true });
     });

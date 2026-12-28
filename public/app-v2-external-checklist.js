@@ -134,10 +134,15 @@
     const countNode = document.querySelector(`#${CARD_ID} [data-external-count]`);
     const statusNode = document.querySelector(`#${CARD_ID} [data-external-status]`);
     if (countNode) {
-      countNode.textContent = `${count}/5`;
-      countNode.className = `v2-pill ${tone}`;
+      const nextCount = `${count}/5`;
+      if (countNode.textContent !== nextCount) countNode.textContent = nextCount;
+      const nextClass = `v2-pill ${tone}`;
+      if (countNode.className !== nextClass) countNode.className = nextClass;
     }
-    if (statusNode) statusNode.textContent = statusText(count);
+    if (statusNode) {
+      const nextStatus = statusText(count);
+      if (statusNode.textContent !== nextStatus) statusNode.textContent = nextStatus;
+    }
   }
 
   function removeFinalJudgmentStatus() {
@@ -182,8 +187,10 @@
       card.dataset.signature = nextSignature;
       notifyResultChange();
     } else {
-      card.className = 'v2-result-card v2-external-checklist-card';
-      card.dataset.workflowStep = 'risk';
+      const hiddenSuffix = card.classList.contains('v2-workflow-card-hidden') ? ' v2-workflow-card-hidden' : '';
+      const nextClass = `v2-result-card v2-external-checklist-card${hiddenSuffix}`;
+      if (card.className !== nextClass) card.className = nextClass;
+      if (card.dataset.workflowStep !== 'risk') card.dataset.workflowStep = 'risk';
       updateCardStatus(data);
     }
   }

@@ -51,7 +51,7 @@
     return document.getElementById('v2RiskBriefCard')
       || document.getElementById('analysisCard')
       || document.getElementById('step2InputCard')
-      || root()?.querySelector('.v2-result-card:not(#v2WorkflowShell)');
+      || root()?.querySelector(`.v2-result-card:not(#v2WorkflowShell):not(#${CARD_ID})`);
   }
 
   function inputValue(id) {
@@ -600,7 +600,19 @@
     document.dispatchEvent(new CustomEvent(CHANGE_EVENT, { detail: { source: CARD_ID } }));
   }
 
+  let upserting = false;
+
   function upsert() {
+    if (upserting) return;
+    upserting = true;
+    try {
+      upsertCard();
+    } finally {
+      upserting = false;
+    }
+  }
+
+  function upsertCard() {
     const resultRoot = root();
     if (!resultRoot) return;
     const existing = document.getElementById(CARD_ID);
@@ -621,14 +633,15 @@
     }
 
     const target = anchor();
-    if (!target) return;
+    if (!target || target === existing) return;
     injectStyles();
     const signature = [info.court, info.caseNo, info.saleDate, info.gdsSeq, docState.key, docState.rev, docState.loading, docState.error, copyStatus].join('|');
     const card = existing || document.createElement('section');
     const isNew = !existing;
-    card.id = CARD_ID;
-    card.className = 'v2-result-card';
-    card.dataset.workflowStep = 'risk';
+    if (card.id !== CARD_ID) card.id = CARD_ID;
+    const nextEssentialClass = card.classList.contains('v2-workflow-card-hidden') ? 'v2-result-card v2-workflow-card-hidden' : 'v2-result-card';
+    if (card.className !== nextEssentialClass) card.className = nextEssentialClass;
+    if (card.dataset.workflowStep !== 'risk') card.dataset.workflowStep = 'risk';
     if (!isNew && card.dataset.essentialRenderSignature === signature) {
       if (card.previousElementSibling !== target && !card.dataset.resultOrderIndex) {
         target.insertAdjacentElement('afterend', card);
@@ -663,7 +676,10 @@
     observe();
     upsert();
   });
-  document.addEventListener(CHANGE_EVENT, upsert);
+  document.addEventListener(CHANGE_EVENT, (event) => {
+    if (event?.detail?.source === CARD_ID) return;
+    upsert();
+  });
   window.__auctionEssentialDocuments = {
     upsert,
     CARD_ID,
