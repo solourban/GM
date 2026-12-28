@@ -209,6 +209,7 @@
     const nav = document.createElement('nav');
     nav.className = 'v2-tabs';
     nav.innerHTML = [
+      ['pick', '오늘의 PICK'],
       ['search', '물건 검색'],
       ['bulk', '여러 사건 일괄조회'],
       ['date', '매각기일 추천'],
@@ -230,6 +231,7 @@
       heroInner.appendChild(panels);
     }
     panels.innerHTML = `
+      <section class="v2-panel ${state.activeTab === 'pick' ? 'active' : ''}" data-panel="pick"><div class="v2-card"><div class="v2-card-head"><div><span class="v2-eyebrow">PICK</span><h3>오늘의 PICK</h3><p>권리클린과 시세·예상 수익률을 기준으로 내 분석·저장·일괄조회 후보 중 최대 5건을 골라 보여줍니다.</p></div></div></div></section>
       <section class="v2-panel ${state.activeTab === 'search' ? 'active' : ''}" data-panel="search">
         <div class="v2-card">
           <div class="v2-card-head"><div><span class="v2-eyebrow">Step 1</span><h3>물건 검색</h3><p>사건번호로 대법원 경매정보의 기본정보를 조회하거나, PDF·텍스트 문서로 바로 권리분석을 시작합니다.</p></div></div>
@@ -920,7 +922,9 @@
     choiAllocations.forEach((a) => items.push(`${a.label}: ${Number(a.amount).toLocaleString('ko-KR')}원`));
     const criteriaNote = clean(r.smallTenantCriteria?.note);
     const criteriaHtml = criteriaNote ? `<div class="v2-info wide" style="margin-top:10px;"><div class="k">소액임차인 최우선변제 기준</div><div class="v" style="font-size:13px;font-weight:750;line-height:1.55">${esc(criteriaNote)}</div></div>` : '';
-    return `<section class="v2-result-card analysis" id="analysisCard"><span class="v2-risk-badge ${cls}">위험도 ${label}</span><h3>권리분석 결과</h3><p class="v2-note">${esc(state.reportAt)} 기준 실행 결과입니다.</p><div class="v2-grid compact">${info('위험 등급', label)}${info('인수금액', won(inherited))}${info('임차인', `${tenants.length}명`)}${info('권리', `${rights.length}건`)}</div>${criteriaHtml}<ul class="v2-analysis-list">${items.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>${renderTenantDetails(tenants)}${renderRightDetails(rights)}<div class="v2-analysis-next"><h4>분석 후 확인 순서</h4><ol><li>매각물건명세서·등기부 원문과 입력값이 일치하는지 재확인</li><li>인수금액과 명도·수리·체납 비용을 입찰가 계산에 반영</li><li>입찰가·필요 현금 계산 카드에서 보수적으로 수익성을 점검</li></ol><div class="v2-cta-row"><button class="v2-secondary-btn" data-action="scroll-bid-plan">입찰가·자금 계산 보기</button><button class="v2-secondary-btn" data-action="scroll-essential-docs">필수 문서 확인 보기</button></div></div><p class="v2-note">이 결과는 입력값 기반 1차 판단입니다. 실제 입찰 전 등기부, 매각물건명세서, 전입세대열람, 현장조사를 다시 확인해야 합니다.</p></section>`;
+    const pickInfo = window.__auctionPick?.classifyReport?.(r) || { status: 'unknown', label: '분석 전', reason: '' };
+    const pickTone = ['clean', 'review'].includes(pickInfo.status) ? pickInfo.status : 'unknown';
+    return `<section class="v2-result-card analysis" id="analysisCard"><div class="v2-analysis-badge-row"><span class="v2-risk-badge ${cls}">위험도 ${label}</span><span class="v2-clean-badge ${esc(pickTone)}" data-analysis-clean-badge>${esc(pickInfo.label)}</span></div><h3>권리분석 결과</h3><p class="v2-note">${esc(state.reportAt)} 기준 실행 결과입니다.</p><p class="v2-analysis-clean-reason">${esc(pickInfo.reason || '')}</p><div class="v2-grid compact">${info('위험 등급', label)}${info('권리클린', pickInfo.label)}${info('인수금액', won(inherited))}${info('임차인', `${tenants.length}명`)}${info('권리', `${rights.length}건`)}</div>${criteriaHtml}<ul class="v2-analysis-list">${items.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>${renderTenantDetails(tenants)}${renderRightDetails(rights)}<div class="v2-analysis-next"><h4>분석 후 확인 순서</h4><ol><li>매각물건명세서·등기부 원문과 입력값이 일치하는지 재확인</li><li>인수금액과 명도·수리·체납 비용을 입찰가 계산에 반영</li><li>입찰가·필요 현금 계산 카드에서 보수적으로 수익성을 점검</li></ol><div class="v2-cta-row"><button class="v2-secondary-btn" data-action="scroll-bid-plan">입찰가·자금 계산 보기</button><button class="v2-secondary-btn" data-action="scroll-essential-docs">필수 문서 확인 보기</button></div></div><p class="v2-note">이 결과는 입력값 기반 1차 판단입니다. 실제 입찰 전 등기부, 매각물건명세서, 전입세대열람, 현장조사를 다시 확인해야 합니다.</p></section>`;
   }
 
   function renderTenantDetails(tenants) {
