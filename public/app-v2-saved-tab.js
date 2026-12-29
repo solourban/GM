@@ -14,11 +14,11 @@
   }
 
   function cleanInfoOf(item) {
-    return pick()?.classifyCase?.(item?.caseNo, item?.court) || { status: 'unknown', clean: false, label: '분석 전', reason: '' };
+    return pick()?.classifyCase?.(item?.caseNo, item?.court, item?.itemNo) || { status: 'unknown', clean: false, label: '분석 전', reason: '' };
   }
 
   function roiOf(item) {
-    return pick()?.roiForCase?.(item?.caseNo, item?.court) || { available: false };
+    return pick()?.roiForCase?.(item?.caseNo, item?.court, item?.itemNo) || { available: false };
   }
 
   function cleanOnlyOn() {
@@ -56,14 +56,28 @@
     return n > 0 ? `${n.toFixed(1)}%` : '-';
   }
 
-  function discountRate(item) {
+  function minBidRate(item) {
     const minBid = numberValue(item?.minBid);
     const appraisal = numberValue(item?.appraisal);
     return minBid && appraisal ? (minBid / appraisal) * 100 : 0;
   }
 
-  function memoKey(caseNo) {
-    return `${MEMO_PREFIX}${compact(caseNo || 'unknown')}`;
+  // 감정가 대비 최저가율이 70%면 할인율은 30%다.
+  function discountRate(item) {
+    const rate = minBidRate(item);
+    return rate > 0 ? Math.max(0, 100 - rate) : 0;
+  }
+
+  function itemKey(item) {
+    const base = compact(item?.caseNo || 'unknown');
+    const seq = clean(item?.itemNo).replace(/[^0-9]/g, '');
+    return seq ? `${base}#${seq}` : base;
+  }
+
+  function memoKey(caseNo, itemNo = '') {
+    const base = compact(caseNo || 'unknown');
+    const seq = clean(itemNo).replace(/[^0-9]/g, '');
+    return `${MEMO_PREFIX}${seq ? `${base}#${seq}` : base}`;
   }
 
   function loadSavedCandidates() {
@@ -83,7 +97,7 @@
 
   function loadMemo(item) {
     try {
-      return item?.memo || localStorage.getItem(memoKey(item?.caseNo)) || sessionStorage.getItem(memoKey(item?.caseNo)) || '';
+      return item?.memo || localStorage.getItem(memoKey(item?.caseNo, item?.itemNo)) || sessionStorage.getItem(memoKey(item?.caseNo, item?.itemNo)) || localStorage.getItem(memoKey(item?.caseNo)) || sessionStorage.getItem(memoKey(item?.caseNo)) || '';
     } catch (_) {
       return item?.memo || '';
     }
@@ -114,12 +128,11 @@
     let score = 0;
     const minBid = numberValue(item?.minBid);
     const appraisal = numberValue(item?.appraisal);
-    const rate = discountRate(item);
     const fails = failCount(item);
     const hasMemo = clean(loadMemo(item)).length > 0;
 
     if (minBid > 0) score += 15;
-    if (appraisal > 0 && minBid > 0) score += Math.max(0, 35 - Math.round(rate / 4));
+    if (appraisal > 0 && minBid > 0) score += Math.max(0, Math.min(35, Math.round(discountRate(item) * 0.35)));
     if (fails > 0) score += Math.min(15, fails * 3);
     if (isHousing(item)) score += 8;
     if (hasMemo) score += 10;
@@ -129,14 +142,14 @@
   }
 
   function decision(item, score) {
-    const rate = discountRate(item);
+    const rate = minBidRate(item);
     const fails = failCount(item);
     const rights = hasRightsCheck(item);
     const price = hasPriceCheck(item);
     const memo = clean(loadMemo(item));
     if (rights && price && memo) return '권리·가격·메모가 있어 다음 검토 순서로 올릴 만합니다.';
     if (score >= 70) return '기초 참고지표가 비교적 많아 우선 검토 후보로 볼 수 있습니다.';
-    if (rate && rate <= 60) return '가격비율은 낮지만 권리·점유·시세 확인이 먼저 필요합니다.';
+    if (rate && rate <= 60) return '최저가율은 낮지만 권리·점유·시세 확인이 먼저 필요합니다.';
     if (fails >= 5) return '유찰 이력이 많아 유찰 사유와 점유관계 확인이 필요합니다.';
     if (isHousing(item)) return '주거형 후보로 권리관계와 임차인 확인이 필요합니다.';
     return '현재 정보만으로는 제한적이므로 단일 조회 후 판단해야 합니다.';
@@ -214,13 +227,14 @@
               <div>
                 <span class="v2-badge">${index + 1}순위 · ${score}점</span>
                 ${cleanBadgeHtml(cls)}
-                <h4>${esc(item.caseNo || '사건번호 확인 필요')}</h4>
+                <h4>${esc(item.caseNo || '사건번호 확인 필요')}${item.itemNo ? ` · 물건 ${esc(item.itemNo)}번` : ''}</h4>
               </div>
               <strong>${esc(item.saleDate || '-')}</strong>
             </div>
             <div class="v2-mobile-item-grid">
               <span><small>용도</small><b>${esc(propertyTypes()?.usageOf(item) || item.usage || '-')}</b></span>
-              <span><small>가격비율</small><b>${percent(discountRate(item))}</b></span>
+              <span><small>최저가율</small><b>${percent(minBidRate(item))}</b></span>
+              <span><small>할인율</small><b>${percent(discountRate(item))}</b></span>
               <span><small>최저가</small><b>${esc(formatWon(item.minBid))}</b></span>
               <span><small>유찰</small><b>${failCount(item) || '-'}</b></span>
               <span><small>권리클린</small><b>${esc(cls.label)}</b></span>
@@ -231,8 +245,8 @@
             <p class="v2-note v2-pick-reason-mini">${esc(cls.reason || '')}</p>
             <p class="v2-note">${esc(decision(item, score))}</p>
             <div class="v2-mobile-actions">
-              <button type="button" class="v2-small-btn" data-saved-tab-action="search" data-case-no="${esc(item.caseNo || '')}" data-court="${esc(item.court || '')}">조회하기</button>
-              <button type="button" class="v2-small-btn" data-saved-tab-action="remove" data-case-no="${esc(item.caseNo || '')}">삭제</button>
+              <button type="button" class="v2-small-btn" data-saved-tab-action="search" data-case-no="${esc(item.caseNo || '')}" data-item-no="${esc(item.itemNo || '')}" data-court="${esc(item.court || '')}">조회하기</button>
+              <button type="button" class="v2-small-btn" data-saved-tab-action="remove" data-case-no="${esc(item.caseNo || '')}" data-item-no="${esc(item.itemNo || '')}">삭제</button>
             </div>
           </article>
         `;
@@ -263,7 +277,7 @@
         ${top.length ? renderSavedMobileCards(top) : ''}
         <div class="v2-detail-table-wrap v2-saved-table-wrap">
           <table class="v2-detail-table">
-            <thead><tr><th>순위</th><th>사건번호</th><th>점수</th><th>용도</th><th>매각기일</th><th>최저가/감정가</th><th>가격비율</th><th>유찰</th><th>메모</th><th>권리클린</th><th>예상 수익률</th><th>시세</th><th>판단</th><th>관리</th></tr></thead>
+            <thead><tr><th>순위</th><th>사건번호 / 물건번호</th><th>점수</th><th>용도</th><th>매각기일</th><th>최저가/감정가</th><th>최저가율 / 할인율</th><th>유찰</th><th>메모</th><th>권리클린</th><th>예상 수익률</th><th>시세</th><th>판단</th><th>관리</th></tr></thead>
             <tbody>
               ${top.map(({ item, score }, index) => {
                 const cls = cleanInfoOf(item);
@@ -271,12 +285,12 @@
                 return `
                 <tr>
                   <td>${index + 1}</td>
-                  <td>${esc(item.caseNo || '-')}</td>
+                  <td>${esc(item.caseNo || '-')}${item.itemNo ? `<br><small>물건 ${esc(item.itemNo)}번</small>` : ''}</td>
                   <td>${score}</td>
                   <td>${esc(propertyTypes()?.usageOf(item) || item.usage || '-')}</td>
                   <td>${esc(item.saleDate || '-')}</td>
                   <td>${esc(formatWon(item.minBid))}<br><small>${esc(formatWon(item.appraisal))}</small></td>
-                  <td>${percent(discountRate(item))}</td>
+                  <td>${percent(minBidRate(item))}<br><small>할인 ${percent(discountRate(item))}</small></td>
                   <td>${failCount(item) || '-'}</td>
                   <td>${clean(loadMemo(item)) ? '있음' : '없음'}</td>
                   <td>${cleanBadgeHtml(cls)}<br><small>${esc(cls.reason || '')}</small></td>
@@ -284,8 +298,8 @@
                   <td>${statusLabel(hasPriceCheck(item))}</td>
                   <td>${esc(decision(item, score))}</td>
                   <td>
-                    <button type="button" class="v2-small-btn" data-saved-tab-action="search" data-case-no="${esc(item.caseNo || '')}" data-court="${esc(item.court || '')}">조회하기</button>
-                    <button type="button" class="v2-small-btn" data-saved-tab-action="remove" data-case-no="${esc(item.caseNo || '')}">삭제</button>
+                    <button type="button" class="v2-small-btn" data-saved-tab-action="search" data-case-no="${esc(item.caseNo || '')}" data-item-no="${esc(item.itemNo || '')}" data-court="${esc(item.court || '')}">조회하기</button>
+                    <button type="button" class="v2-small-btn" data-saved-tab-action="remove" data-case-no="${esc(item.caseNo || '')}" data-item-no="${esc(item.itemNo || '')}">삭제</button>
                   </td>
                 </tr>
               `;
@@ -306,7 +320,7 @@
     if (!root) return;
     const items = loadSavedCandidates();
     const pickSig = pick()?.currentSignature?.() || '';
-    const signature = `${selectedPropertyType}:${cleanOnlyOn() ? 'clean' : 'all'}:${pickSig}:${items.length}:${items.map((item) => `${compact(item.caseNo)}:${candidateScore(item)}:${clean(loadMemo(item)).length}`).join('|')}`;
+    const signature = `${selectedPropertyType}:${cleanOnlyOn() ? 'clean' : 'all'}:${pickSig}:${items.length}:${items.map((item) => `${itemKey(item)}:${candidateScore(item)}:${clean(loadMemo(item)).length}`).join('|')}`;
     if (
       panel.dataset.savedTabSignature === signature
       && root.dataset.savedTabSignature === signature
@@ -319,30 +333,33 @@
     root.innerHTML = items.length ? renderSaved(items) : renderEmpty();
   }
 
-  function removeSaved(caseNo) {
-    const key = compact(caseNo);
-    const next = loadSavedCandidates().filter((item) => compact(item.caseNo) !== key);
+  function removeSaved(caseNo, itemNo = '') {
+    const key = clean(itemNo) ? `${compact(caseNo)}#${clean(itemNo).replace(/[^0-9]/g, '')}` : compact(caseNo);
+    const next = loadSavedCandidates().filter((item) => itemKey(item) !== key && !(compact(item.caseNo) === compact(caseNo) && !clean(item.itemNo) && !clean(itemNo)));
     saveSavedCandidates(next);
     const panel = findSavedPanel();
     if (panel) panel.dataset.savedTabSignature = '';
     render();
   }
 
-  function savedCourtFor(caseNo) {
-    const key = compact(caseNo);
-    const match = loadSavedCandidates().find((item) => compact(item.caseNo) === key);
+  function savedCourtFor(caseNo, itemNo = '') {
+    const key = clean(itemNo) ? `${compact(caseNo)}#${clean(itemNo).replace(/[^0-9]/g, '')}` : compact(caseNo);
+    const match = loadSavedCandidates().find((item) => itemKey(item) === key) || loadSavedCandidates().find((item) => compact(item.caseNo) === compact(caseNo));
     return clean(match?.court || '');
   }
 
-  function searchCandidate(caseNo, court = '') {
+  function searchCandidate(caseNo, court = '', itemNo = '') {
     const parsed = parseCaseNo(caseNo);
-    const targetCourt = clean(court) || savedCourtFor(caseNo);
+    const targetCourt = clean(court) || savedCourtFor(caseNo, itemNo);
     if (window.__auctionV2?.fillSearchForm) {
       window.__auctionV2.fillSearchForm({
         court: targetCourt,
         year: parsed.year,
         serial: parsed.serial,
-        message: '저장 후보의 사건번호를 물건 검색 탭에 입력했습니다. 물건 기본정보 조회를 눌러 확인하세요.',
+        itemNo,
+        message: itemNo
+          ? `저장 후보의 사건번호와 물건번호(${itemNo}번)를 물건 검색 탭에 입력했습니다. 물건 기본정보 조회를 눌러 확인하세요.`
+          : '저장 후보의 사건번호를 물건 검색 탭에 입력했습니다. 물건 기본정보 조회를 눌러 확인하세요.',
       });
       return;
     }
@@ -357,6 +374,7 @@
         serial.value = parsed.serial;
         serial.focus();
       }
+      if (window.__auctionV2?.state) window.__auctionV2.state.pendingItemNo = clean(itemNo);
     }, 80);
   }
 
@@ -384,8 +402,9 @@
     const button = event.target.closest('[data-saved-tab-action]');
     if (!button) return;
     const caseNo = button.dataset.caseNo;
-    if (button.dataset.savedTabAction === 'remove') removeSaved(caseNo);
-    if (button.dataset.savedTabAction === 'search') searchCandidate(caseNo, button.dataset.court || '');
+    const itemNo = button.dataset.itemNo || '';
+    if (button.dataset.savedTabAction === 'remove') removeSaved(caseNo, itemNo);
+    if (button.dataset.savedTabAction === 'search') searchCandidate(caseNo, button.dataset.court || '', itemNo);
   });
 
   function boot() {

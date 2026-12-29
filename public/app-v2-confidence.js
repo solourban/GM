@@ -48,7 +48,10 @@
     const rawCount = Number(trades?.rawCount || 0);
     const hasExactFilter = Boolean(aptName && aptName !== '-' && aptName !== '미적용');
     const veryBroad = count >= 80 || rawCount >= 80;
-    if (!count) return { key: 'none', label: '없음', ok: false, partial: false, miss: '실거래가 표본 없음' };
+    if (!count) {
+      if (clean(trades?.lookupStatus) === 'empty') return { key: 'empty', label: '거래 없음(조회 완료)', ok: false, partial: false, miss: '조회 완료 · 최근 6개월 거래 없음' };
+      return { key: 'unknown', label: '실거래가 미확인', ok: false, partial: false, miss: '실거래가 미확인(조회 전 또는 실패)' };
+    }
     if (hasExactFilter && !veryBroad) return { key: 'specific', label: '동일 단지·건물 후보', ok: true, partial: false, miss: '' };
     return { key: 'regional', label: '지역 참고시세', ok: false, partial: true, miss: '동일 건물·면적 실거래가 미확인' };
   }

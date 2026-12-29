@@ -90,11 +90,19 @@
     const veryBroad = count >= 80 || rawCount >= 80;
 
     if (!count) {
+      if (clean(trades?.lookupStatus) === 'empty') {
+        return {
+          level: 'none',
+          label: '거래 없음(조회 완료)',
+          priceComparable: false,
+          text: '최근 6개월 실거래가 조회는 완료됐으나 표시 가능한 거래가 없습니다.',
+        };
+      }
       return {
-        level: 'none',
-        label: '없음',
+        level: 'unknown',
+        label: '실거래가 미확인',
         priceComparable: false,
-        text: '표시 가능한 실거래가가 없습니다.',
+        text: '실거래가 조회 전이거나 조회에 실패해 거래 없음으로 단정할 수 없습니다(미확인).',
       };
     }
 
@@ -205,7 +213,7 @@
     else list.push('입지 확인: 좌표 변환 정보 없음');
 
     if (count > 0) list.push(`실거래가 표본 수: ${count}건 · ${scope.label}`);
-    else list.push('실거래가 표본: 표시 가능한 거래 없음');
+    else list.push(`실거래가 표본: ${clean(trades?.lookupStatus) === 'empty' ? '조회 완료 · 거래 없음' : '미확인(조회 전 또는 실패)'}`);
 
     if (scope.level === 'regional') list.push('주의: 동일 단지·동·층·전용면적 매칭 전까지 평균가 비율은 참고값으로만 사용');
     if (scope.level === 'specific') list.push('주의: 동일 단지 후보라도 동·층·전용면적 매칭 필요');

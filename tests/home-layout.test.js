@@ -111,8 +111,8 @@ if (!style.includes('body #v2ServiceStatusCard {\n    margin-top: 10px;')) {
 }
 
 requireIncludes('function hasManualInput() {', 'manual input evidence helper');
-requireIncludes("return hasManualInput();", 'analysis gate should ignore default select-only values');
-requireIncludes("${info('물건 수', `${objects.length || 1}개`)}", 'case overview should absorb object count');
+requireIncludes("return hasManualInput() && !itemGuardState().blocked;", 'analysis gate should ignore default select-only values and block unverified item');
+requireIncludes("${info('물건 수', `${itemCount}개`)}", 'case overview should absorb object count');
 requireIncludes("${info('이해관계인', `${interested.length}명`)}", 'case overview should absorb interested-party count');
 requireIncludes("${info('임차인', `${tenants.length}명`)}", 'case overview should absorb tenant count');
 requireNotIncludes(core, '<h3>현황 요약</h3>', 'duplicate status summary card');

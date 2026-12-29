@@ -138,11 +138,24 @@
     return na === nb || na.endsWith(nb) || nb.endsWith(na);
   }
 
-  function sameCaseIdentity(a, b) {
+  function sameCaseBase(a, b) {
     const ca = normalizeCaseNo(a?.caseNo);
     const cb = normalizeCaseNo(b?.caseNo);
     if (!ca || !cb || ca !== cb) return false;
     return courtMatches(a?.court, b?.court);
+  }
+
+  function itemNoOf(value) {
+    return clean(value).replace(/[^0-9]/g, '');
+  }
+
+  // 같은 사건이어도 물건번호가 다르면 다른 물건이다. 둘 다 물건번호가 있을 때만 일치 여부를 본다.
+  function sameCaseIdentity(a, b) {
+    if (!sameCaseBase(a, b)) return false;
+    const ia = itemNoOf(a?.itemNo);
+    const ib = itemNoOf(b?.itemNo);
+    if (ia || ib) return ia === ib;
+    return true;
   }
 
   // ── 필터 상태 ─────────────────────────────────────────────
@@ -252,12 +265,14 @@
     return {
       caseNo: clean(report?.case || report?.caseNo || raw?.caseNo || basic['사건번호'] || identity?.caseNo),
       court: clean(report?.court || raw?.court || basic['법원'] || identity?.court),
+      itemNo: itemNoOf(report?.itemNo || raw?.selectedItemNo || basic['물건번호'] || identity?.itemNo),
       address: clean(basic['소재지'] || basic['주소'] || raw?.objects?.[0]?.address),
       usage: clean(basic['물건종별'] || basic['물건종류'] || raw?.usage),
       saleDate: clean(basic['매각기일'] || basic['기일']),
       failCount: clean(basic['유찰횟수']),
       minBidText: clean(basic['최저매각가격'] || basic['최저가']),
       appraisalText: clean(basic['감정평가액'] || basic['감정가']),
+      itemCount: Number(raw?.itemCount || report?.itemCount || 0),
       basic,
     };
   }
@@ -268,6 +283,10 @@
     const entry = {
       caseNo: clean(partial.caseNo),
       court: clean(partial.court),
+      itemNo: itemNoOf(partial.itemNo),
+      itemCount: Number(partial.itemCount || 0),
+      itemSelectionRequired: Boolean(partial.itemSelectionRequired),
+      origin: clean(partial.origin),
       address: clean(partial.address),
       usage: clean(partial.usage),
       saleDate: clean(partial.saleDate),
@@ -291,6 +310,9 @@
     const pick = (current, next) => clean(current) || clean(next);
     target.court = clean(incoming.court).length > clean(target.court).length ? clean(incoming.court) : target.court;
     target.caseNo = clean(target.caseNo) || clean(incoming.caseNo);
+    target.itemNo = clean(target.itemNo) || clean(incoming.itemNo);
+    if (!target.itemCount && incoming.itemCount) target.itemCount = incoming.itemCount;
+    if (!target.origin && incoming.origin) target.origin = incoming.origin;
     target.address = pick(target.address, incoming.address);
     target.usage = pick(target.usage, incoming.usage);
     target.saleDate = pick(target.saleDate, incoming.saleDate);
@@ -330,7 +352,7 @@
     const state = appState();
     if (state?.report) {
       const info = basicFromReport(state.report, state.raw, null);
-      add({ ...info, report: state.report, source: '권리분석', savedAt: clean(state.reportAt) });
+      add({ ...info, report: state.report, source: '권리분석', origin: 'analysis', savedAt: clean(state.reportAt) });
     }
 
     // 2) 브라우저에 저장된 과거 분석 사건
@@ -339,7 +361,7 @@
       const saved = readJson(localStorage, key);
       if (!saved || !saved.report) return;
       const info = basicFromReport(saved.report, null, saved.identity);
-      add({ ...info, report: saved.report, source: '권리분석', savedAt: clean(saved.savedAt) });
+      add({ ...info, report: saved.report, source: '권리분석', origin: 'analysis', savedAt: clean(saved.savedAt) });
     });
 
     // 3) 저장 후보
@@ -349,6 +371,8 @@
       add({
         caseNo: item.caseNo,
         court: item.court,
+        itemNo: item.itemNo,
+        itemSelectionRequired: Boolean(item.itemSelectionRequired),
         address: item.address || item.소재지 || '',
         usage: item.usage || item.useType || item.propertyType || '',
         saleDate: item.saleDate,
@@ -356,6 +380,7 @@
         minBidText: item.minBid,
         appraisalText: item.appraisal,
         source: '저장 후보',
+        origin: 'saved',
         savedAt: clean(item.savedAt || item.addedAt),
       });
     });
@@ -367,6 +392,7 @@
       add({
         caseNo: item.caseNo,
         court: item.court,
+        itemNo: item.itemNo,
         address: item.address || '',
         usage: item.usage || '',
         saleDate: item.saleDate,
@@ -374,6 +400,7 @@
         minBidText: item.minBid,
         appraisalText: item.appraisal,
         source: '매각기일 후보',
+        origin: 'date',
         savedAt: clean(item.addedAt),
       });
     });
@@ -388,6 +415,9 @@
       add({
         caseNo,
         court: row.court || basic['법원'] || row.raw.court || '',
+        itemNo: row.raw.selectedItemNo || basic['물건번호'] || '',
+        itemCount: Number(row.raw.itemCount || 0),
+        itemSelectionRequired: Boolean(row.raw.itemSelectionRequired),
         address: basic['소재지'] || basic['주소'] || '',
         usage: basic['물건종별'] || '',
         saleDate: basic['매각기일'] || '',
@@ -396,6 +426,7 @@
         appraisalText: basic['감정평가액'] || basic['감정가'] || '',
         basic,
         source: '일괄조회',
+        origin: 'bulk',
         savedAt: clean(bulk.savedAt),
       });
     });
@@ -432,13 +463,16 @@
       const idx = rest.indexOf(':');
       if (idx <= 0) return;
       const planCourt = rest.slice(0, idx);
-      const planCaseNo = rest.slice(idx + 1);
-      if (sameCaseIdentity({ court: entry.court, caseNo: entry.caseNo }, { court: planCourt, caseNo: planCaseNo })) {
-        matched = { court: planCourt, caseNo: planCaseNo };
+      const rawCasePart = rest.slice(idx + 1);
+      const hash = rawCasePart.indexOf('#');
+      const planCaseNo = hash > 0 ? rawCasePart.slice(0, hash) : rawCasePart;
+      const planItemNo = hash > 0 ? rawCasePart.slice(hash + 1) : '';
+      if (sameCaseIdentity({ court: entry.court, caseNo: entry.caseNo, itemNo: entry.itemNo }, { court: planCourt, caseNo: planCaseNo, itemNo: planItemNo })) {
+        matched = { court: planCourt, caseNo: planCaseNo, itemNo: planItemNo };
       }
     });
     if (matched) return bid.loadPlan(matched);
-    return bid.loadPlan({ court: entry.court, caseNo: entry.caseNo });
+    return bid.loadPlan({ court: entry.court, caseNo: entry.caseNo, itemNo: entry.itemNo });
   }
 
   function tradeFor(entry) {
@@ -448,8 +482,12 @@
     if (!locKey || locKey === 'unknown') return null;
     const idx = locKey.indexOf(':');
     const tradeCourt = idx > 0 ? locKey.slice(0, idx) : '';
-    const tradeCaseNo = idx > 0 ? locKey.slice(idx + 1) : locKey;
-    if (!sameCaseIdentity({ court: entry.court, caseNo: entry.caseNo }, { court: tradeCourt, caseNo: tradeCaseNo })) return null;
+    const rawCasePart = idx > 0 ? locKey.slice(idx + 1) : locKey;
+    const hash = rawCasePart.indexOf('#');
+    const tradeCaseNo = hash > 0 ? rawCasePart.slice(0, hash) : rawCasePart;
+    const tradeItemNo = hash > 0 ? rawCasePart.slice(hash + 1) : '';
+    if (!sameCaseBase({ court: entry.court, caseNo: entry.caseNo }, { court: tradeCourt, caseNo: tradeCaseNo })) return null;
+    if (tradeItemNo && entry.itemNo && tradeItemNo !== entry.itemNo) return null;
     const comparable = Boolean(payload.tradeScope?.priceComparable || payload.comparison?.priceComparable);
     const avgWon = Number(payload.comparison?.avgTradeWon || (Number(payload.stats?.avgPrice || 0) * 10_000));
     if (!comparable || !(avgWon > 0)) return null;
@@ -480,6 +518,10 @@
   function roiForEntry(entry) {
     const bid = bidApi();
     if (!bid || typeof bid.computeCoreSnapshot !== 'function') return roiUnavailable();
+    // 다물건 사건인데 물건번호가 확정되지 않았으면 수익률을 산출하지 않는다(가드).
+    if (entry.itemSelectionRequired || (Number(entry.itemCount) > 1 && !entry.itemNo)) {
+      return roiUnavailable({ basisLabel: '물건번호 선택 필요' });
+    }
     const report = entry.report || basicReportFor(entry);
     const plan = storedPlanFor(entry, bid);
     const minBid = parseWon(entry.minBidText) || parseWon(entry.basic?.['최저매각가격'] || entry.basic?.['최저가']);
@@ -507,11 +549,8 @@
       basis = 'trade';
       basisLabel = '실거래 평균 기준';
       tradeLabel = trade.label;
-    } else if (appraisal > 0) {
-      salePrice = appraisal;
-      basis = 'appraisal';
-      basisLabel = '감정가 기준 참고';
     }
+    // 감정가는 시세가 아니므로 목표·예상 매도가나 비교 가능한 실거래가 없으면 수익률을 산출하지 않는다.
 
     if (!plannedBid || !salePrice) {
       return roiUnavailable({
@@ -677,20 +716,20 @@
     return cache.sig;
   }
 
-  function classifyCase(caseNo, court) {
+  function classifyCase(caseNo, court, itemNo = '') {
     const data = buildCache();
-    const target = { caseNo, court };
+    const target = { caseNo, court, itemNo };
     const found = data.pool.find((entry) => sameCaseIdentity(entry, target));
     return found ? classifyEntry(found) : { ...UNKNOWN_CLEAN };
   }
 
-  function roiForCase(caseNo, court) {
+  function roiForCase(caseNo, court, itemNo = '') {
     const data = buildCache();
-    const target = { caseNo, court };
+    const target = { caseNo, court, itemNo };
     const found = data.enriched.find((entry) => sameCaseIdentity(entry, target));
     if (found) return found.roiInfo;
     const fallback = makeEntry({
-      caseNo, court,
+      caseNo, court, itemNo,
       minBidText: '',
       appraisalText: '',
     });
@@ -792,14 +831,14 @@
     const profit = roi?.available
       ? `<strong class="${Number(roi.afterTaxProfit) < 0 ? 'neg' : ''}">${esc(formatKoreanMoney(roi.afterTaxProfit))}</strong>${profitGrade ? ` <span class="v2-profit-grade ${esc(profitGrade.key)}" title="${esc(profitGrade.range)}">${esc(profitGrade.label)}</span>` : ''}`
       : '<strong class="muted">-</strong>';
-    const metaParts = [entry.court, entry.address].filter(Boolean);
+    const metaParts = [entry.court, entry.itemNo ? `물건 ${entry.itemNo}번` : '', entry.address].filter(Boolean);
     const sourcesText = (entry.sources || []).join(' · ');
     return `
       <article class="v2-pick-card" data-pick-card="1" data-pick-rank="${index + 1}">
         <div class="v2-pick-head">
           <div class="v2-pick-title-wrap">
             <span class="v2-pick-rank">${index + 1}번 PICK</span>
-            <h3 class="v2-pick-case">${esc(entry.caseNo || '사건번호 확인 필요')}</h3>
+            <h3 class="v2-pick-case">${esc(entry.caseNo || '사건번호 확인 필요')}${entry.itemNo ? ` · 물건 ${esc(entry.itemNo)}번` : ''}</h3>
           </div>
           ${cleanBadgeHtml(cls)}
         </div>
@@ -825,8 +864,63 @@
         </div>
         <p class="v2-pick-reason ${esc(cls.status)}">${esc(cls.reason || '')}</p>
         <div class="v2-pick-actions">
-          <button type="button" class="v2-btn v2-pick-open-btn" data-pick-open="${esc(entry.caseNo || '')}" data-pick-court="${esc(entry.court || '')}" data-pick-year="${esc(parsed.year)}" data-pick-serial="${esc(parsed.serial)}">상세 분석·입찰가 보기</button>
+          <button type="button" class="v2-btn v2-pick-open-btn" data-pick-open="${esc(entry.caseNo || '')}" data-pick-item="${esc(entry.itemNo || '')}" data-pick-court="${esc(entry.court || '')}" data-pick-year="${esc(parsed.year)}" data-pick-serial="${esc(parsed.serial)}">상세 분석·입찰가 보기</button>
           ${sourcesText ? `<span class="v2-pick-source">${esc(sourcesText)}</span>` : ''}
+        </div>
+      </article>
+    `;
+  }
+
+  function freshRateText(entry) {
+    const minBid = parseWon(entry.minBidText);
+    const appraisal = parseWon(entry.appraisalText);
+    if (!minBid || !appraisal) return { minBidRate: 0, discountRate: 0 };
+    const minBidRate = (minBid / appraisal) * 100;
+    return { minBidRate, discountRate: Math.max(0, 100 - minBidRate) };
+  }
+
+  function renderFreshCard(entry, index) {
+    const parsed = parseCaseNo(entry.caseNo);
+    const minBidNum = parseWon(entry.minBidText);
+    const appraisalNum = parseWon(entry.appraisalText);
+    const { minBidRate, discountRate } = freshRateText(entry);
+    const metaParts = [entry.court, entry.itemNo ? `물건 ${entry.itemNo}번` : '물건번호 미확인', entry.address].filter(Boolean);
+    return `
+      <article class="v2-pick-card v2-pick-fresh-card" data-pick-fresh-card="1" data-pick-fresh-rank="${index + 1}">
+        <div class="v2-pick-head">
+          <div class="v2-pick-title-wrap">
+            <span class="v2-pick-rank">신규 추천 ${index + 1}</span>
+            <h3 class="v2-pick-case">${esc(entry.caseNo || '사건번호 확인 필요')}${entry.itemNo ? ` · 물건 ${esc(entry.itemNo)}번` : ''}</h3>
+          </div>
+          <span class="v2-clean-badge unknown">권리 미확인</span>
+        </div>
+        <p class="v2-pick-meta">${esc(metaParts.join(' · ') || '법원·주소 확인 필요')}</p>
+        <div class="v2-pick-tags">
+          ${entry.usage ? `<span class="v2-pick-tag">${esc(entry.usage)}</span>` : ''}
+          ${entry.saleDate ? `<span class="v2-pick-tag muted">매각 ${esc(entry.saleDate)}</span>` : ''}
+          ${entry.failCount ? `<span class="v2-pick-tag muted">유찰 ${esc(String(entry.failCount).replace(/[^0-9]/g, ''))}회</span>` : ''}
+        </div>
+        <div class="v2-pick-metrics">
+          <div class="v2-pick-stat">
+            <span>예상 수익률</span>
+            <strong class="muted">산출 전</strong>
+            <small>권리분석·시세 입력 필요</small>
+          </div>
+          <div class="v2-pick-stat">
+            <span>최저가율 / 할인율</span>
+            <strong>${minBidRate ? `${minBidRate.toFixed(1)}%` : '-'} <small style="font-weight:700;">/ ${discountRate ? `${discountRate.toFixed(1)}%` : '-'}</small></strong>
+            <small>감정가 기준</small>
+          </div>
+          <div class="v2-pick-stat">
+            <span>최저매각가</span>
+            <strong>${minBidNum ? esc(formatKoreanMoney(minBidNum)) : '-'}</strong>
+            <small>감정가 ${appraisalNum ? esc(formatKoreanMoney(appraisalNum)) : '-'}</small>
+          </div>
+        </div>
+        <p class="v2-pick-reason unknown">감정가·최저가·유찰횟수 기준 신규 후보입니다. 권리분석·실거래가 확인 전이라 안전·수익 판정이 아닙니다.</p>
+        <div class="v2-pick-actions">
+          <button type="button" class="v2-btn v2-pick-open-btn" data-pick-open="${esc(entry.caseNo || '')}" data-pick-item="${esc(entry.itemNo || '')}" data-pick-court="${esc(entry.court || '')}" data-pick-year="${esc(parsed.year)}" data-pick-serial="${esc(parsed.serial)}">기본정보 조회 후 검토</button>
+          ${entry.sources?.length ? `<span class="v2-pick-source">${esc(entry.sources.join(' · '))}</span>` : ''}
         </div>
       </article>
     `;
@@ -874,6 +968,33 @@
     return counts;
   }
 
+  function isRankedEntry(entry) {
+    if (entry?.report) return true;
+    const sources = Array.isArray(entry?.sources) ? entry.sources : [];
+    if (sources.includes('권리분석') || sources.includes('저장 후보')) return true;
+    return entry?.origin === 'analysis' || entry?.origin === 'saved';
+  }
+
+  function freshScore(entry) {
+    const { discountRate } = freshRateText(entry);
+    const fails = Number(clean(entry.failCount).replace(/[^0-9]/g, '')) || 0;
+    const hasItem = entry.itemNo ? 10 : 0;
+    return Math.round(discountRate * 0.5 + Math.min(20, fails * 4) + hasItem);
+  }
+
+  function freshCandidates(entries, active, limit = MAX_PICKS) {
+    // 권리분석 전 신규 후보는 권리클린·최소 수익률 필터의 대상이 아니다.
+    if (active.cleanOnly || Number(active.minRoi) > 0) return [];
+    const list = (Array.isArray(entries) ? entries : []).filter((entry) => {
+      if (!entry || entry.itemSelectionRequired) return false;
+      if (active.region && active.region !== 'all' && regionOf(entry) !== active.region) return false;
+      if (active.propertyType && active.propertyType !== 'all' && propertyTypeKeyOf(entry) !== active.propertyType) return false;
+      return Boolean(parseWon(entry.minBidText) && parseWon(entry.appraisalText));
+    });
+    list.sort((a, b) => freshScore(b) - freshScore(a) || clean(a.caseNo).localeCompare(clean(b.caseNo)));
+    return list.slice(0, limit);
+  }
+
   function computeView(data) {
     const entries = data.enriched || [];
     const regions = regionCounts(entries);
@@ -890,9 +1011,12 @@
       region: filters.region !== 'all' && regions[filters.region] ? filters.region : 'all',
       propertyType: filters.propertyType !== 'all' && (typeCounts[filters.propertyType] || 0) > 0 ? filters.propertyType : 'all',
     };
-    const filtered = filterPicks(entries, active, 0);
+    const rankedEntries = entries.filter(isRankedEntry);
+    const freshEntries = entries.filter((entry) => !isRankedEntry(entry));
+    const filtered = filterPicks(rankedEntries, active, 0);
     const top = filtered.slice(0, MAX_PICKS);
-    return { entries, total: entries.length, filteredCount: filtered.length, top, regions, regionList, typeCounts, active };
+    const fresh = freshCandidates(freshEntries, active, MAX_PICKS);
+    return { entries, total: entries.length, rankedTotal: rankedEntries.length, freshTotal: freshEntries.length, filteredCount: filtered.length, top, fresh, regions, regionList, typeCounts, active };
   }
 
   function renderControls(view) {
@@ -913,7 +1037,7 @@
           <div>
             <span class="v2-eyebrow">PICK</span>
             <h3>오늘의 PICK</h3>
-            <p>권리클린과 시세·예상 수익률을 기준으로 내 분석·저장·일괄조회 후보 중 최대 5건을 골라 보여줍니다.</p>
+            <p>내 저장·분석 후보의 검토 순위와, 아직 권리분석 전인 매각기일 신규 추천을 구분해 보여줍니다.</p>
           </div>
         </div>
         <div class="v2-pick-filters">
@@ -923,7 +1047,7 @@
           <label class="v2-pick-filter"><span>물건종류</span><select data-pick-type>${typeOptions}</select></label>
           ${anyFilter ? '<button type="button" class="v2-small-btn v2-pick-reset-btn" data-pick-reset-filters>필터 초기화</button>' : ''}
         </div>
-        <p class="v2-pick-summary" id="v2PickSummary">후보 ${view.total}건 중 조건 충족 ${view.filteredCount}건 · 상위 ${view.top.length}건 표시</p>
+        <p class="v2-pick-summary" id="v2PickSummary">분석·저장 후보 ${view.rankedTotal}건 중 조건 충족 ${view.filteredCount}건 · 상위 ${view.top.length}건 / 신규 추천 ${view.fresh.length}건</p>
         <p class="v2-note">수익률은 입찰가·필요 현금 계산과 같은 세후 순수익 ÷ 투입 현금 기준입니다. 저장된 입찰 예정가·목표 매도가가 있으면 그것을 쓰고, 없으면 최저매각가 낙찰과 기본 대출 한도를 가정합니다. 실거래·목표 매도가가 없으면 감정가 기준 참고로만 표시하며 실제 시세 수익률이 아닙니다.</p>
       </div>
     `;
@@ -931,27 +1055,42 @@
 
   function renderResults(view) {
     if (!view.total) return renderEmptyState();
-    if (!view.top.length) return renderFilteredEmptyState(view.total);
-    return `
+    if (!view.top.length && !view.fresh.length) return renderFilteredEmptyState(view.total);
+    const rankedHtml = view.top.length ? `
       <section class="v2-pick-view" id="v2PickView">
         <div class="v2-pick-view-head">
           <div>
-            <h3>오늘의 PICK <span class="v2-pick-count">${view.top.length}건</span></h3>
-            <p>권리클린 → 시세 기준 수익률 순으로 정렬했습니다. 조건 충족 ${view.filteredCount}건 중 상위 ${view.top.length}건입니다.</p>
+            <h3>내 저장 후보 순위 <span class="v2-pick-count">${view.top.length}건</span></h3>
+            <p>내 저장·분석 후보를 권리클린 → 시세 기준 수익률 순으로 정렬했습니다. 조건 충족 ${view.filteredCount}건 중 상위 ${view.top.length}건입니다.</p>
           </div>
         </div>
         <div class="v2-pick-list">
           ${view.top.map((entry, index) => renderPickCard(entry, index)).join('')}
         </div>
         <p class="v2-pick-footnote">권리클린은 입력값 기준 권리분석 결과(위험도 낮음·인수금 0원)로 판단한 참고 표시입니다. 입찰 전 등기부·매각물건명세서·전입세대열람 원문을 다시 확인하세요.</p>
-      </section>
-    `;
+      </section>` : '';
+    const freshHtml = view.fresh.length ? `
+      <section class="v2-pick-view" id="v2PickFreshView">
+        <div class="v2-pick-view-head">
+          <div>
+            <h3>신규 추천 <span class="v2-pick-count">${view.fresh.length}건</span></h3>
+            <p>매각기일 추천·일괄조회에서 들어온 권리분석 전 후보입니다. 감정가 대비 최저가율·할인율·유찰횟수만 비교했으며 안전·수익 판정이 아닙니다.</p>
+          </div>
+        </div>
+        <div class="v2-pick-list">
+          ${view.fresh.map((entry, index) => renderFreshCard(entry, index)).join('')}
+        </div>
+        <p class="v2-pick-footnote">신규 추천은 권리·점유·시세 확인 전입니다. 기본정보 조회 후 물건번호를 확인하고 권리분석을 실행해야 검토 순위에 들어갑니다.</p>
+      </section>` : '';
+    return `${rankedHtml}${freshHtml}`;
   }
 
   function resultSignature(view) {
     return [
       revision, JSON.stringify(filters), view.total, view.filteredCount,
-      view.top.map((e) => [e.caseNo, e.court, e.cleanInfo?.status, e.cleanInfo?.reason, e.roiInfo?.available ? Math.round(Number(e.roiInfo.roi) * 10) : 'x', e.roiInfo?.basis, e.roiInfo?.salePrice, e.roiInfo?.plannedBid, e.address, e.usage, e.saleDate].join('~')).join('|'),
+      view.top.map((e) => [e.caseNo, e.itemNo, e.court, e.cleanInfo?.status, e.cleanInfo?.reason, e.roiInfo?.available ? Math.round(Number(e.roiInfo.roi) * 10) : 'x', e.roiInfo?.basis, e.roiInfo?.salePrice, e.roiInfo?.plannedBid, e.address, e.usage, e.saleDate].join('~')).join('|'),
+      'fresh',
+      view.fresh.map((e) => [e.caseNo, e.itemNo, e.court, e.minBidText, e.appraisalText, e.failCount, e.address, e.usage, e.saleDate].join('~')).join('|'),
     ].join('||');
   }
 
@@ -968,7 +1107,7 @@
       panel.dataset.pickSignature = panelSig;
     }
     const resSig = resultSignature(view);
-    if (force || root.dataset.pickSignature !== resSig || !root.querySelector('#v2PickView, #v2PickEmptyCard, #v2PickFilteredEmptyCard')) {
+    if (force || root.dataset.pickSignature !== resSig || !root.querySelector('#v2PickView, #v2PickFreshView, #v2PickEmptyCard, #v2PickFilteredEmptyCard')) {
       root.innerHTML = renderResults(view);
       root.dataset.pickSignature = resSig;
     }
@@ -1009,6 +1148,7 @@
   function openCase(button) {
     const caseNo = clean(button.dataset.pickOpen || '');
     const court = clean(button.dataset.pickCourt || '');
+    const itemNo = clean(button.dataset.pickItem || '');
     let year = clean(button.dataset.pickYear || '');
     let serial = clean(button.dataset.pickSerial || '');
     if (!year || !serial) {
@@ -1019,14 +1159,17 @@
     if (!window.__auctionV2?.fillSearchForm || !year || !serial) return;
     const state = appState();
     const currentKey = clean(state?.report?.case || state?.raw?.caseNo || '');
-    const alreadyLoaded = state?.report && normalizeCaseNo(currentKey) === normalizeCaseNo(caseNo) && courtMatches(state?.report?.court || state?.raw?.court, court);
+    const currentItem = clean(state?.raw?.selectedItemNo || state?.report?.itemNo || '');
+    const sameItem = !itemNo || currentItem === itemNo;
+    const alreadyLoaded = state?.report && normalizeCaseNo(currentKey) === normalizeCaseNo(caseNo) && courtMatches(state?.report?.court || state?.raw?.court, court) && sameItem;
     window.__auctionV2.fillSearchForm({
       court,
       year,
       serial,
+      itemNo,
       message: alreadyLoaded
         ? '오늘의 PICK 물건의 상세 분석으로 이동했습니다.'
-        : '오늘의 PICK 물건을 물건 검색 탭으로 옮겨 기본정보 조회를 시작합니다.',
+        : (itemNo ? `오늘의 PICK 물건(물건번호 ${itemNo}번)을 물건 검색 탭으로 옮겨 기본정보 조회를 시작합니다.` : '오늘의 PICK 물건을 물건 검색 탭으로 옮겨 기본정보 조회를 시작합니다.'),
     });
     if (alreadyLoaded) {
       window.setTimeout(() => focusWorkflowStep('bid', { caseNo, requireCase: false }), 0);
@@ -1128,6 +1271,8 @@
     parseCaseNo,
     normalizeCaseNo,
     sameCaseIdentity,
+    freshCandidates,
+    freshScore,
     roiForEntry,
     roiForCase,
     collectPool,

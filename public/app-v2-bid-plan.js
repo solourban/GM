@@ -356,7 +356,9 @@
   function caseKey(report) {
     const court = clean(report?.court || report?.raw?.court || '');
     const caseNo = clean(report?.case || report?.caseNo || '');
-    return [court, caseNo].filter(Boolean).join(':') || 'unknown';
+    const itemNo = clean(report?.itemNo || report?.raw?.selectedItemNo || report?.basic?.['물건번호'] || '').replace(/[^0-9]/g, '');
+    const base = [court, caseNo].filter(Boolean).join(':') || 'unknown';
+    return itemNo ? `${base}#${itemNo}` : base;
   }
 
   function storageKey(report) {

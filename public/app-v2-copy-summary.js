@@ -425,7 +425,7 @@
     }
 
     if (!trades.length) {
-      lines.push('- 거래 목록: 최근 조회 범위 내 표시 가능한 거래 없음');
+      lines.push(clean(result.lookupStatus) === 'empty' ? '- 거래 목록: 최근 6개월 조회 완료 · 거래 없음' : '- 거래 목록: 실거래가 미확인(조회 전 또는 실패) — 거래 없음 아님');
       lines.push('- 확인 필요: 단지명 필터 해제, 계약월 확대, 동일 면적·층 여부 별도 확인');
       return;
     }

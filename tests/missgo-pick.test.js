@@ -254,12 +254,8 @@ assert.strictEqual(expectedEntry.roiInfo.salePrice, 420_000_000);
 
 const appraisalEntry = findBy('2024타경44004');
 assert.strictEqual(appraisalEntry.cleanInfo.status, 'clean');
-assert.strictEqual(appraisalEntry.roiInfo.available, true);
-assert.strictEqual(appraisalEntry.roiInfo.basis, 'appraisal');
-assert.strictEqual(appraisalEntry.roiInfo.basisLabel, '감정가 기준 참고');
-assert.strictEqual(appraisalEntry.roiInfo.referenceOnly, true, 'appraisal-based ROI must be marked reference-only');
-assert.strictEqual(appraisalEntry.roiInfo.salePrice, 300_000_000);
-assert(appraisalEntry.roiInfo.plannedBidSource === '최저매각가');
+assert.strictEqual(appraisalEntry.roiInfo.available, false, '감정가를 시세로 간주해 수익률을 산출하지 않는다');
+assert.strictEqual(appraisalEntry.roiInfo.basisLabel, '시세 입력 필요');
 
 const bulkEntry = findBy('2023타경88008');
 assert.strictEqual(bulkEntry.cleanInfo.status, 'unknown', 'bulk row without analysis is not clean');
@@ -270,8 +266,8 @@ assert.strictEqual(pickApi.regionOf(bulkEntry), '서울');
 
 const savedEntry = findBy('2023타경55005');
 assert.strictEqual(savedEntry.cleanInfo.status, 'unknown');
-assert.strictEqual(savedEntry.roiInfo.basis, 'appraisal', 'saved candidate with appraisal but no sale price uses labeled appraisal reference');
-assert.strictEqual(savedEntry.roiInfo.referenceOnly, true);
+assert.strictEqual(savedEntry.roiInfo.available, false, '저장 후보도 감정가만으로 수익률을 산출하지 않는다');
+assert.strictEqual(savedEntry.roiInfo.basisLabel, '시세 입력 필요');
 assert.strictEqual(pickApi.regionOf(savedEntry), '부산');
 assert.strictEqual(pickApi.propertyTypeKeyOf(savedEntry), 'apartment');
 
@@ -301,7 +297,8 @@ sessionStorage.setItem('auction-note:v2:molit-trades', JSON.stringify({
   tradeScope: { priceComparable: true, label: '동일 단지' },
   comparison: { avgTradeWon: 520_000_000, priceComparable: true },
 }));
-assert.strictEqual(pickApi.roiForEntry(tradeEntry).basis, 'appraisal', 'trade price from another case must not be applied');
+assert.strictEqual(pickApi.roiForEntry(tradeEntry).basis, 'none', 'trade price from another case must not be applied');
+assert.strictEqual(pickApi.roiForEntry(tradeEntry).available, false);
 // 같은 사건 + 비교 가능 + 실거래 평균 있음 → 실거래 평균 기준
 sessionStorage.setItem('auction-note:v2:molit-trades', JSON.stringify({
   location: { caseKey: '서울중앙지방법원:2023타경12345' },
@@ -319,7 +316,8 @@ sessionStorage.setItem('auction-note:v2:molit-trades', JSON.stringify({
   tradeScope: { priceComparable: false, label: '법정동 전체' },
   comparison: { avgTradeWon: 520_000_000, priceComparable: false },
 }));
-assert.strictEqual(pickApi.roiForEntry(tradeEntry).basis, 'appraisal', 'non-comparable trade price must not be used as market price');
+assert.strictEqual(pickApi.roiForEntry(tradeEntry).basis, 'none', 'non-comparable trade price must not be used as market price');
+assert.strictEqual(pickApi.roiForEntry(tradeEntry).available, false);
 sessionStorage.removeItem('auction-note:v2:molit-trades');
 
 // 표기 형식

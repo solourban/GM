@@ -18,6 +18,9 @@
     courtLoadWarning: '',
     searchCourt: '',
     pendingSearchCourt: '',
+    pendingItemNo: '',
+    selectedItemNo: '',
+    itemPickerOpen: false,
     formMessage: '',
     formMessageType: 'info',
     interestedExpanded: false,
@@ -184,6 +187,16 @@
       .v2-fallback-box p { margin:0; color:#7a4d00; font-size:13px; line-height:1.55; }
       .v2-fallback-actions { display:flex; gap:8px; flex-wrap:wrap; }
       @media (max-width:720px){ .v2-search-mode{width:100%;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));border-radius:14px}.v2-search-mode-btn{width:100%;white-space:normal} }
+      .v2-entry-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; margin-bottom:14px; }
+      .v2-entry-card { min-width:0; text-align:left; border:1px solid var(--line); border-radius:14px; background:var(--bg); padding:12px; cursor:pointer; display:grid; gap:5px; font:inherit; color:var(--ink); }
+      .v2-entry-card:hover { border-color:var(--accent); }
+      .v2-entry-card.is-current { border-color:var(--accent); box-shadow:0 0 0 3px rgba(11,61,46,.08); background:#fff; }
+      .v2-entry-step { color:var(--accent); font-size:11px; font-weight:950; }
+      .v2-entry-card strong { display:block; font-size:14px; line-height:1.35; overflow-wrap:anywhere; }
+      .v2-entry-card small { display:block; color:var(--ink-3); font-size:12px; line-height:1.45; overflow-wrap:anywhere; }
+      .v2-item-guard { border-color:#fecdca; background:#fffafa; }
+      .v2-item-guard h3 { color:#b42318; }
+      @media (max-width:720px){ .v2-entry-grid{grid-template-columns:1fr;gap:8px} .v2-entry-card{padding:11px 12px} }
       .v2-step-section-head { display:flex; justify-content:space-between; align-items:flex-start; gap:12px; margin-bottom:10px; }
       .v2-step-section-head h4 { margin-bottom:4px; }
       .v2-step-section-head .v2-note { margin-top:0; }
@@ -234,6 +247,23 @@
       <section class="v2-panel ${state.activeTab === 'pick' ? 'active' : ''}" data-panel="pick"><div class="v2-card"><div class="v2-card-head"><div><span class="v2-eyebrow">PICK</span><h3>오늘의 PICK</h3><p>권리클린과 시세·예상 수익률을 기준으로 내 분석·저장·일괄조회 후보 중 최대 5건을 골라 보여줍니다.</p></div></div></div></section>
       <section class="v2-panel ${state.activeTab === 'search' ? 'active' : ''}" data-panel="search">
         <div class="v2-card">
+          <div class="v2-entry-grid" id="v2EntryGrid" aria-label="시작 경로 선택">
+            <button type="button" class="v2-entry-card" data-entry-path="region">
+              <span class="v2-entry-step">1 지역·조건으로 찾기</span>
+              <strong>매각기일·지역 조건으로 물건 찾기</strong>
+              <small>법원·기간·용도를 골라 입찰 전에 볼 물건 후보를 먼저 골라봅니다.</small>
+            </button>
+            <button type="button" class="v2-entry-card is-current" data-entry-path="case">
+              <span class="v2-entry-step">2 사건번호로 검토하기</span>
+              <strong>사건번호로 바로 기본정보·권리 검토</strong>
+              <small>법원·연도·사건번호를 넣고 물건번호별 감정가·최저가·권리를 확인합니다.</small>
+            </button>
+            <button type="button" class="v2-entry-card" data-entry-path="sample">
+              <span class="v2-entry-step">3 샘플 물건 체험</span>
+              <strong>결과물 먼저 체험하기</strong>
+              <small>실제 경매가 아닌 체험용 다물건 샘플로 물건번호 선택·권리분석·입찰가를 열어봅니다.</small>
+            </button>
+          </div>
           <div class="v2-card-head"><div><span class="v2-eyebrow">Step 1</span><h3>물건 검색</h3><p>사건번호로 대법원 경매정보의 기본정보를 조회하거나, PDF·텍스트 문서로 바로 권리분석을 시작합니다.</p></div></div>
           <div class="v2-search-mode" role="tablist" aria-label="분석 입력 방식">
             <button type="button" class="v2-search-mode-btn ${state.searchMode === 'lookup' ? 'active' : ''}" data-search-mode="lookup" role="tab" aria-selected="${state.searchMode === 'lookup' ? 'true' : 'false'}">사건번호 조회</button>
@@ -375,6 +405,7 @@
     const serial = clean(options.serial);
     state.activeTab = 'search';
     if (court) state.pendingSearchCourt = court;
+    if (options.itemNo !== undefined) state.pendingItemNo = clean(options.itemNo);
     ensureHeaderTabs();
     ensureHomePanels();
     syncTabResultsVisibility();
@@ -460,17 +491,20 @@
     return '';
   }
 
-  async function fetchCase() {
+  async function fetchCase(options = {}) {
     const error = validateSearch();
     if (error) {
       setFormMessage(error, 'error');
       $('saSerV2')?.focus();
       return;
     }
+    const explicitItemNo = options && options.itemNo !== undefined ? clean(options.itemNo) : '';
+    const itemNo = explicitItemNo || clean(state.pendingItemNo);
+    state.pendingItemNo = '';
     const requestId = ++state.requestId;
     const btn = $('btnFetchV2');
     if (btn) { btn.disabled = true; btn.textContent = '조회 중...'; }
-    setFormMessage('대법원 경매정보에서 기본정보를 조회하고 있습니다.', 'info');
+    setFormMessage(itemNo ? `대법원 경매정보에서 물건번호 ${itemNo}번 기본정보를 조회하고 있습니다.` : '대법원 경매정보에서 기본정보를 조회하고 있습니다.', 'info');
     state.status = 'loading';
     state.error = '';
     state.fetchFallback = null;
@@ -480,6 +514,7 @@
 
     try {
       const payload = { jiwonNm: clean($('jiwonNmV2').value), saYear: clean($('saYearV2').value), saSer: clean($('saSerV2').value) };
+      if (itemNo) payload.itemNo = itemNo;
       const res = await fetch('/api/fetch', { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify(payload) });
       const data = await res.json().catch(() => ({}));
       if (requestId !== state.requestId) return;
@@ -493,6 +528,8 @@
       }
       state.status = 'success';
       state.raw = data.raw;
+      state.selectedItemNo = clean(data.raw?.selectedItemNo || '');
+      state.itemPickerOpen = Boolean(data.raw?.itemSelectionRequired || data.raw?.itemNotFound);
       state.elapsed = data.elapsed || '';
       state.error = '';
       state.fetchFallback = null;
@@ -502,7 +539,10 @@
       state.step2Visible = false;
       state.report = null;
       state.analyzeError = '';
-      setFormMessage('기본정보 조회가 완료되었습니다.', 'info');
+      if (data.raw?.itemSelectionRequired) setFormMessage(`다물건 사건입니다. 물건 ${data.raw.itemCount}개 중 조회할 물건번호를 선택해 주세요.`, 'warn');
+      else if (data.raw?.itemNotFound) setFormMessage(`요청한 물건번호 ${itemNo}번을 이 사건에서 찾지 못했습니다. 아래 물건 목록에서 다시 선택해 주세요.`, 'error');
+      else if (data.raw?.itemCount > 1) setFormMessage(`물건번호 ${state.selectedItemNo}번 / 전체 ${data.raw.itemCount}개 물건을 조회했습니다.`, 'info');
+      else setFormMessage('기본정보 조회가 완료되었습니다.', 'info');
       renderResults();
     } catch (err) {
       if (requestId !== state.requestId) return;
@@ -639,6 +679,116 @@
     return text ? `<span class="v2-case-chip">${esc(text)}</span>` : '';
   }
 
+  const DATE_CANDIDATE_KEY = 'auction-note:v2:selected-date-candidate';
+  const OFFICIAL_COURT_URL = 'https://www.courtauction.co.kr/pgj/index.on?w2xPath=/pgj/ui/pgj100/PGJ159M00.xml&pgjId=159M00';
+
+  function caseNoKey(value) {
+    const raw = clean(value).replace(/\s+/g, '');
+    const m = raw.match(/((?:19|20)\d{2})타경(\d{1,10})/);
+    return m ? `${m[1]}타경${m[2]}` : raw;
+  }
+
+  function readDateCandidate() {
+    try {
+      const raw = sessionStorage.getItem(DATE_CANDIDATE_KEY);
+      return raw ? JSON.parse(raw) : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function wonNumber(value) {
+    const digits = clean(value).replace(/[^0-9]/g, '');
+    return digits ? Number(digits) : 0;
+  }
+
+  function formatFetchedAt(iso) {
+    if (!iso) return '';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return clean(iso);
+    return d.toLocaleString('ko-KR');
+  }
+
+  // 동일 물건으로 확인되지 않았거나, 선택 후보와 조회 금액·물건번호가 다를면 후속 분석·수익률 산출을 막는다.
+  function itemGuardState() {
+    const raw = state.raw;
+    if (!raw) return { blocked: false, status: 'none', reasons: [], itemNo: '', itemCount: 0 };
+    const reasons = [];
+    if (raw.itemNotFound) reasons.push('요청한 물건번호가 이 사건 물건 목록에 없습니다.');
+    if (raw.itemSelectionRequired) reasons.push('다물건 사건입니다. 물건번호를 선택해야 개별 물건으로 확인됩니다.');
+    if (raw.itemIdentity?.status === 'mismatch') reasons.push(...(Array.isArray(raw.itemIdentity.reasons) ? raw.itemIdentity.reasons : ['조회 물건이 일치하지 않습니다.']));
+    if (raw.requestedItemNo && raw.selectedItemNo && String(raw.requestedItemNo) !== String(raw.selectedItemNo)) {
+      reasons.push(`요청 물건번호(${raw.requestedItemNo})와 조회 물건번호(${raw.selectedItemNo})가 다릅니다.`);
+    }
+    const candidate = readDateCandidate();
+    if (candidate?.caseNo && raw.caseNo && caseNoKey(candidate.caseNo) === caseNoKey(raw.caseNo)) {
+      const candItem = clean(candidate.itemNo);
+      const fetchedItem = clean(raw.selectedItemNo);
+      if (candItem && fetchedItem && candItem !== fetchedItem) {
+        reasons.push(`매각기일 후보의 물건번호(${candItem})와 조회 결과의 물건번호(${fetchedItem})가 다릅니다.`);
+      }
+      const candMin = wonNumber(candidate.minBid);
+      const fetchedMin = wonNumber(raw.basic?.['최저매각가격']);
+      if (candMin && fetchedMin && candMin !== fetchedMin) {
+        reasons.push(`후보 최저가 ${won(candMin)} / 조회 최저가 ${won(fetchedMin)}가 다릅니다.`);
+      }
+      const candAppraisal = wonNumber(candidate.appraisal);
+      const fetchedAppraisal = wonNumber(raw.basic?.['감정평가액']);
+      if (candAppraisal && fetchedAppraisal && candAppraisal !== fetchedAppraisal) {
+        reasons.push(`후보 감정가 ${won(candAppraisal)} / 조회 감정가 ${won(fetchedAppraisal)}가 다릅니다.`);
+      }
+    }
+    const unique = [...new Set(reasons)];
+    return { blocked: unique.length > 0, status: unique.length ? 'blocked' : 'ok', reasons: unique, itemNo: clean(raw.selectedItemNo), itemCount: Number(raw.itemCount || 0) };
+  }
+
+  function itemOptionLabel(item) {
+    const where = clean(item.buildingDetail) || clean(item.address) || '주소 확인 필요';
+    const shortWhere = where.length > 34 ? `${where.slice(0, 34)}…` : where;
+    const parts = [
+      `${item.itemNo}번`,
+      shortWhere,
+      item.appraisalAmount ? `감정 ${Number(item.appraisalAmount).toLocaleString('ko-KR')}원` : '감정가 미확인',
+      item.minPrice ? `최저 ${Number(item.minPrice).toLocaleString('ko-KR')}원` : '최저가 미확인',
+      `유찰 ${Number(item.failCount || 0)}회`,
+    ];
+    if (!item.saleScheduled) parts.push('매각기일 없음');
+    return parts.join(' · ');
+  }
+
+  function renderItemPicker(raw) {
+    const items = Array.isArray(raw.items) ? raw.items : [];
+    if (!items.length) return '';
+    const selected = clean(state.selectedItemNo || state.pendingItemNo);
+    const scheduled = items.filter((item) => item.saleScheduled !== false);
+    return `
+      <section class="v2-result-card" id="v2ItemPickerCard" data-item-picker>
+        <span class="v2-badge">물건번호 선택</span>
+        <h3>${esc(raw.caseNo || '')} · 물건 ${items.length}개</h3>
+        <p class="v2-note">한 사건에 물건이 여러 개면 물건번호마다 감정가·최저가·유찰횟수가 달랐 수 있습니다. 하나를 골라야 권리분석과 수익률 계산을 이어갈 수 있습니다.</p>
+        <div class="v2-form" style="grid-template-columns:minmax(220px,1.7fr) auto;">
+          <label class="v2-field"><span>물건번호</span><select id="v2ItemNoSelect">
+            ${items.map((item) => `<option value="${esc(item.itemNo)}" ${String(item.itemNo) === String(selected) ? 'selected' : ''}>${esc(itemOptionLabel(item))}</option>`).join('')}
+          </select></label>
+          <button type="button" class="v2-btn" data-action="pick-item">이 물건 조회</button>
+        </div>
+        <p class="v2-note">매각기일이 잡힌 물건 ${scheduled.length}개 · 매각기일 없는 물건 ${items.length - scheduled.length}개</p>
+      </section>
+    `;
+  }
+
+  function renderItemGuardBanner(guard) {
+    if (!guard?.blocked) return '';
+    return `
+      <section class="v2-result-card v2-item-guard" id="v2ItemGuardBanner" data-item-guard="blocked">
+        <span class="v2-badge" style="background:#fff1f0;color:#b42318;">물건 확인 필요</span>
+        <h3>같은 물건임을 확인하지 못해 분석을 제한합니다</h3>
+        <ul class="v2-list">${guard.reasons.map((reason) => `<li>${esc(reason)}</li>`).join('')}</ul>
+        <p class="v2-note">물건번호를 다시 선택해 조회하거나, 매각기일 후보의 안내를 지우고 동일 물건을 확인한 뒤 계속하세요.</p>
+      </section>
+    `;
+  }
+
   function renderCaseResults() {
     const raw = state.raw || {};
     const basic = raw.basic || {};
@@ -655,17 +805,47 @@
     const appraisal = firstValue(basic, ['감정평가액', '감정가']);
     const saleDate = firstValue(basic, ['매각기일', '기일']);
     const statusText = raw.status === 'ok' ? '정상 수집' : clean(raw.status || '');
+    const itemCount = Number(raw.itemCount || objects.length || 1);
+    const itemNo = clean(raw.selectedItemNo || basic['물건번호']);
+    const guard = itemGuardState();
+    const needsItemSelection = Boolean(raw.itemSelectionRequired || raw.itemNotFound);
+    const sourceProvider = clean(raw.source?.provider || '대법원 법원경매정보');
+    const sourceUrl = clean(raw.source?.url || OFFICIAL_COURT_URL);
+    const fetchedAtText = formatFetchedAt(raw.fetchedAt || raw.source?.fetchedAt);
+    const sourceHtml = `<a href="${esc(/^https?:/i.test(sourceUrl) ? sourceUrl : OFFICIAL_COURT_URL)}" target="_blank" rel="noopener noreferrer" style="color:var(--accent);text-decoration:underline;">${esc(sourceProvider)}에서 원문 보기</a>`;
+
+    if (needsItemSelection) {
+      return `
+        ${state.status === 'loading' ? `<section class="v2-result-card"><div class="v2-loading"><span class="v2-spinner"></span><div><h3>새 조회를 진행 중입니다.</h3><p class="v2-note">기존 결과는 유지하고 최신 응답 도착 후 교체합니다.</p></div></div></section>` : ''}
+        ${state.error ? renderFetchFailureCard('recent') : ''}
+        ${renderItemGuardBanner(guard)}
+        <section class="v2-result-card v2-case-overview-card">
+          <div class="v2-case-hero">
+            <span class="v2-badge">Step 1 — 물건번호 선택</span>
+            <div>
+              <h3 class="v2-case-title">${esc(court)} ${esc(caseNo)}</h3>
+              <p class="v2-case-meta">사건 전체 물건 ${itemCount}개 · 물건번호를 선택하면 개별 물건 기준으로 조회됩니다.</p>
+            </div>
+            <div class="v2-case-chip-row">${caseChip(formatFetchedAt(raw.fetchedAt) ? `조회 ${formatFetchedAt(raw.fetchedAt)}` : '')}</div>
+          </div>
+        </section>
+        ${renderItemPicker(raw)}
+      `;
+    }
+
     return `
       ${state.status === 'loading' ? `<section class="v2-result-card"><div class="v2-loading"><span class="v2-spinner"></span><div><h3>새 조회를 진행 중입니다.</h3><p class="v2-note">기존 결과는 유지하고 최신 응답 도착 후 교체합니다.</p></div></div></section>` : ''}
       ${state.error ? renderFetchFailureCard('recent') : ''}
+      ${renderItemGuardBanner(guard)}
+      ${state.itemPickerOpen && itemCount > 1 ? renderItemPicker(raw) : ''}
       <section class="v2-result-card v2-case-overview-card">
         <div class="v2-case-hero">
           <span class="v2-badge">Step 1 완료</span>
           <div>
             <h3 class="v2-case-title">${esc(caseTitle)}</h3>
-            <p class="v2-case-meta">${esc([court, caseNo].filter(Boolean).join(' '))}${state.elapsed ? ` · ${esc(state.elapsed)}` : ''}</p>
+            <p class="v2-case-meta">${esc([court, caseNo].filter(Boolean).join(' '))}${itemNo ? ` · 물건번호 ${esc(itemNo)}${itemCount > 1 ? ` / ${itemCount}개` : ''}` : ''}${state.elapsed ? ` · ${esc(state.elapsed)}` : ''}</p>
           </div>
-          <div class="v2-case-chip-row">${caseChip(itemType)}${caseChip(basic['담당계'])}${caseChip(statusText)}</div>
+          <div class="v2-case-chip-row">${caseChip(itemType)}${itemNo ? caseChip(`물건번호 ${itemNo}`) : ''}${caseChip(basic['담당계'])}${caseChip(statusText)}</div>
         </div>
         <div class="v2-case-metrics">
           ${caseMetric('최저매각가격', minPrice)}
@@ -675,6 +855,7 @@
         </div>
         <div class="v2-grid v2-case-detail-grid">
           ${info('사건번호', caseNo)}
+          ${info('물건번호', itemNo ? `${itemNo}${itemCount > 1 ? ` / 전체 ${itemCount}개` : ''}` : '-')}
           ${info('법원', court)}
           ${info('담당계', basic['담당계'])}
           ${info('사건명', basic['사건명'])}
@@ -686,11 +867,15 @@
           ${info('유찰횟수', basic['유찰횟수'])}
           ${info('배당요구종기', basic['배당요구종기'])}
           ${info('입찰보증금률', basic['입찰보증금률'])}
-          ${info('물건 수', `${objects.length || 1}개`)}
+          ${info('물건 수', `${itemCount}개`)}
           ${info('이해관계인', `${interested.length}명`)}
           ${info('임차인', `${tenants.length}명`)}
           ${info('조회 상태', raw.status === 'ok' ? '정상 수집' : clean(raw.status || '-'))}
+          ${infoHtml('출처', sourceHtml)}
+          ${info('조회 시점', fetchedAtText || '-')}
+          ${info('권리 자동조회', raw.dataNotes?.rights ? '미확인 — 등기부·명세서 입력 필요' : '미확인')}
         </div>
+        ${itemCount > 1 ? `<div class="v2-cta-row" style="padding:0 20px 18px;"><button type="button" class="v2-secondary-btn" data-action="open-item-picker">${state.itemPickerOpen ? '물건 목록 접기' : '다른 물건번호 선택'}</button></div>` : ''}
       </section>
       ${renderSchedule(schedule)}
       ${renderInterested(interested)}
@@ -768,7 +953,7 @@
   }
 
   function canAnalyze() {
-    return hasManualInput();
+    return hasManualInput() && !itemGuardState().blocked;
   }
 
   // 입력 중에는 전체 카드를 다시 그리지 않고 실행 버튼 활성 상태만 맞춘다.
@@ -859,6 +1044,12 @@
 
   async function runAnalyze() {
     if (!state.raw || state.analyzing || !canAnalyze()) return;
+    const guard = itemGuardState();
+    if (guard.blocked) {
+      state.analyzeError = `같은 물건임을 확인하지 못해 권리분석을 제한했습니다. ${guard.reasons[0] || ''}`.trim();
+      renderResults({ keepScroll: true });
+      return;
+    }
     normalizeManual();
     state.analyzing = true;
     state.analyzeError = '';
@@ -917,14 +1108,17 @@
     const tenants = Array.isArray(r.tenants) ? r.tenants : [];
     const rights = Array.isArray(r.rights) ? r.rights : [];
     const inherited = Number(r.inherited?.total || 0);
-    const items = [`입력 임차인 ${tenants.length}명 기준으로 대항력 여부를 1차 판단했습니다.`, inherited > 0 ? `인수 가능 금액이 ${inherited.toLocaleString('ko-KR')}원으로 계산되었습니다.` : '현재 입력 기준으로 인수금액은 0원으로 계산되었습니다.'];
+    const rightsCount = Array.isArray(r.rights) ? r.rights.length : 0;
+    const rightsLabel = rightsCount ? `${rightsCount}건` : '미확인 (입력 없음)';
+    const rightsUnconfirmedNote = rightsCount ? '' : '<p class="v2-note" style="color:#9a6700;">등기부 권리 목록은 자동 조회되지 않습니다. 권리를 입력하지 않아 0건으로 표시하는 것이 아니라 <b>권리 없음으로 단정할 수 없는 상태(미확인)</b>입니다.</p>';
+    const items = [`입력 임차인 ${tenants.length}명 기준으로 대항력 여부를 1차 판단했습니다.`, inherited > 0 ? `인수 가능 금액이 ${inherited.toLocaleString('ko-KR')}원으로 계산되었습니다.` : '현재 입력값 기준으로 인수금액은 0원으로 계산되었습니다.'];
     const choiAllocations = (Array.isArray(r.baedang?.allocations) ? r.baedang.allocations : []).filter((a) => clean(a?.label).includes('소액임차인 최우선변제') && Number(a?.amount) > 0);
     choiAllocations.forEach((a) => items.push(`${a.label}: ${Number(a.amount).toLocaleString('ko-KR')}원`));
     const criteriaNote = clean(r.smallTenantCriteria?.note);
     const criteriaHtml = criteriaNote ? `<div class="v2-info wide" style="margin-top:10px;"><div class="k">소액임차인 최우선변제 기준</div><div class="v" style="font-size:13px;font-weight:750;line-height:1.55">${esc(criteriaNote)}</div></div>` : '';
     const pickInfo = window.__auctionPick?.classifyReport?.(r) || { status: 'unknown', label: '분석 전', reason: '' };
     const pickTone = ['clean', 'review'].includes(pickInfo.status) ? pickInfo.status : 'unknown';
-    return `<section class="v2-result-card analysis" id="analysisCard"><div class="v2-analysis-badge-row"><span class="v2-risk-badge ${cls}">위험도 ${label}</span><span class="v2-clean-badge ${esc(pickTone)}" data-analysis-clean-badge>${esc(pickInfo.label)}</span></div><h3>권리분석 결과</h3><p class="v2-note">${esc(state.reportAt)} 기준 실행 결과입니다.</p><p class="v2-analysis-clean-reason">${esc(pickInfo.reason || '')}</p><div class="v2-grid compact">${info('위험 등급', label)}${info('권리클린', pickInfo.label)}${info('인수금액', won(inherited))}${info('임차인', `${tenants.length}명`)}${info('권리', `${rights.length}건`)}</div>${criteriaHtml}<ul class="v2-analysis-list">${items.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>${renderTenantDetails(tenants)}${renderRightDetails(rights)}<div class="v2-analysis-next"><h4>분석 후 확인 순서</h4><ol><li>매각물건명세서·등기부 원문과 입력값이 일치하는지 재확인</li><li>인수금액과 명도·수리·체납 비용을 입찰가 계산에 반영</li><li>입찰가·필요 현금 계산 카드에서 보수적으로 수익성을 점검</li></ol><div class="v2-cta-row"><button class="v2-secondary-btn" data-action="scroll-bid-plan">입찰가·자금 계산 보기</button><button class="v2-secondary-btn" data-action="scroll-essential-docs">필수 문서 확인 보기</button></div></div><p class="v2-note">이 결과는 입력값 기반 1차 판단입니다. 실제 입찰 전 등기부, 매각물건명세서, 전입세대열람, 현장조사를 다시 확인해야 합니다.</p></section>`;
+    return `<section class="v2-result-card analysis" id="analysisCard"><div class="v2-analysis-badge-row"><span class="v2-risk-badge ${cls}">위험도 ${label}</span><span class="v2-clean-badge ${esc(pickTone)}" data-analysis-clean-badge>${esc(pickInfo.label)}</span></div><h3>권리분석 결과</h3><p class="v2-note">${esc(state.reportAt)} 기준 실행 결과입니다.</p><p class="v2-analysis-clean-reason">${esc(pickInfo.reason || '')}</p><div class="v2-grid compact">${info('위험 등급', label)}${info('권리클린', pickInfo.label)}${info('인수금액', won(inherited))}${info('임차인', `${tenants.length}명`)}${info('권리', rightsLabel)}</div>${rightsUnconfirmedNote}${criteriaHtml}<ul class="v2-analysis-list">${items.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>${renderTenantDetails(tenants)}${renderRightDetails(rights)}<div class="v2-analysis-next"><h4>분석 후 확인 순서</h4><ol><li>매각물건명세서·등기부 원문과 입력값이 일치하는지 재확인</li><li>인수금액과 명도·수리·체납 비용을 입찰가 계산에 반영</li><li>입찰가·필요 현금 계산 카드에서 보수적으로 수익성을 점검</li></ol><div class="v2-cta-row"><button class="v2-secondary-btn" data-action="scroll-bid-plan">입찰가·자금 계산 보기</button><button class="v2-secondary-btn" data-action="scroll-essential-docs">필수 문서 확인 보기</button></div></div><p class="v2-note">이 결과는 입력값 기반 1차 판단입니다. 실제 입찰 전 등기부, 매각물건명세서, 전입세대열람, 현장조사를 다시 확인해야 합니다.</p></section>`;
   }
 
   function renderTenantDetails(tenants) {
@@ -940,6 +1134,12 @@
   }
 
   function openStep2(options = {}) {
+    const guard = itemGuardState();
+    if (guard.blocked) {
+      setFormMessage(`물건을 먼저 확인해야 합니다. ${guard.reasons[0] || ''}`.trim(), 'error');
+      $('v2ItemGuardBanner')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return false;
+    }
     state.step2Visible = true;
     renderResults({ keepScroll: true });
     const shouldMoveWorkflow = options.workflow !== false && window.__auctionWorkflowShell?.activeStep?.() !== 'input';
@@ -959,7 +1159,7 @@
   }
 
   function bindHomeControls() {
-    $('btnFetchV2')?.addEventListener('click', fetchCase);
+    $('btnFetchV2')?.addEventListener('click', () => fetchCase());
     $('saSerV2')?.addEventListener('keydown', (e) => { if (e.key === 'Enter') fetchCase(); });
     ['jiwonNmV2','saYearV2','saSerV2'].forEach((id) => {
       $(id)?.addEventListener('input', () => { if (state.formMessageType === 'error') setFormMessage('', 'info'); renderCourtCoverage(); });
@@ -971,6 +1171,21 @@
     });
     document.querySelectorAll('[data-search-mode]').forEach((btn) => {
       btn.addEventListener('click', () => setSearchMode(btn.dataset.searchMode));
+    });
+    document.querySelectorAll('[data-entry-path]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const path = btn.dataset.entryPath;
+        if (path === 'region') {
+          document.querySelector('.v2-tab[data-tab="date"]')?.click();
+          return;
+        }
+        if (path === 'case') {
+          document.querySelector('.v2-panel[data-panel="search"] .v2-form')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          $('saSerV2')?.focus();
+          return;
+        }
+        if (path === 'sample' && window.__auctionSample?.load) window.__auctionSample.load('1');
+      });
     });
   }
 
@@ -984,6 +1199,16 @@
       const action = btn.dataset.action;
       if (action === 'toggle-interested') state.interestedExpanded = !state.interestedExpanded;
       if (action === 'open-step2') { openStep2(); return; }
+      if (action === 'pick-item') {
+        const picked = clean($('v2ItemNoSelect')?.value);
+        if (picked) fetchCase({ itemNo: picked });
+        return;
+      }
+      if (action === 'open-item-picker') {
+        state.itemPickerOpen = !state.itemPickerOpen;
+        renderResults({ keepScroll: true });
+        return;
+      }
       if (action === 'close-step2') { closeStep2(); return; }
       if (action === 'retry-fetch') { fetchCase(); return; }
       if (action === 'fallback-pdf' || action === 'fallback-text') {
@@ -1212,6 +1437,7 @@
     bindGlobal();
     renderResults();
     window.__auctionV2 = { state, renderResults, openStep2, closeStep2, tabResultsRoot: ensureTabResultsSection, syncTabResultsVisibility, setSearchMode, applyDocumentResult, runAnalyze, fillSearchForm };
+    window.__auctionV2.itemGuardState = itemGuardState;
   }
 
   document.addEventListener('DOMContentLoaded', boot);

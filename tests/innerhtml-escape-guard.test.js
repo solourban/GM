@@ -92,7 +92,7 @@ const dateSource = read('public/app-v2-date-source.js');
   '<textarea id="v2DateCandidateMemo"',
   '>${esc(memo)}</textarea>',
   '<span class="v2-badge">${esc(label)}</span>',
-  '<h3>${esc(candidate.caseNo || \'사건번호 미확인\')}</h3>',
+  '<h3>${esc(candidate.caseNo || \'사건번호 미확인\')}${candidate.itemNo ?',
   '${esc(candidate.reason || \'후보 사유 없음\')}',
   'status.textContent = memo.value.trim() ?',
 ].forEach((needle) => requireIncludes(dateSource, needle, `date source ${needle}`));
@@ -101,12 +101,12 @@ const candidateStack = read('public/app-v2-candidate-stack.js');
 [
   'function esc(value)',
   '${esc(lowestMinBid?.item?.caseNo || \'-\')}',
-  'top.map(({ item, score, decision }) => `<li>${esc(item.caseNo || \'-\')} · 점수 ${score} · ${esc(decision)}</li>`).join',
-  '<td>${esc(item.caseNo || \'-\')}</td>',
+  'top.map(({ item, score, decision }) => `<li>${esc(item.caseNo || \'-\')}${item.itemNo ?',
+  '<td>${esc(item.caseNo || \'-\')}${item.itemNo ?',
   '<td>${esc(memo || \'-\')}</td>',
-  'data-search-candidate="${esc(item.caseNo || \'\')}"',
-  'data-save-candidate="${esc(item.caseNo || \'\')}"',
-  'data-remove-candidate="${esc(item.caseNo || \'\')}"',
+  'data-search-candidate="${esc(key)}"',
+  'data-save-candidate="${esc(key)}"',
+  'data-remove-candidate="${esc(key)}"',
 ].forEach((needle) => requireIncludes(candidateStack, needle, `candidate stack ${needle}`));
 
 const validate = read('public/app-v2-validate.js');

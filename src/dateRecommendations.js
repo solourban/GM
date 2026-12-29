@@ -7,6 +7,18 @@ const {
   isIpBlockedPayload,
   buildFallback,
 } = require('./crawler');
+const {
+  normalizeItemNo,
+  minBidRatePct,
+  discountRatePct,
+  failCountFromOfficialField,
+} = require('./itemIdentity');
+
+const MAX_ITEMS_PER_CASE = 3;
+const SOURCE = {
+  provider: '대법원 법원경매정보 매각기일 목록',
+  url: `${BASE}/pgj/index.on?w2xPath=/pgj/ui/pgj100/PGJ151F00.xml`,
+};
 
 const HEADERS = {
   Accept: 'application/json, text/plain, */*',
@@ -190,9 +202,11 @@ function scoreCandidate({ appraisal, minBid, bidRate, usage, failCount }) {
 
 function addressFromObject(item) {
   const direct = pick(item, [
-    'bgPlaceRdAllAddr', 'maemulSidoSigu', 'maemulAddr', 'userSt', 'st', 'addr', 'bldgNm', 'buldNm', 'buldList', '소재지'
+    'printSt', 'bgPlaceRdAllAddr', 'maemulSidoSigu', 'maemulAddr', 'userSt', 'st', 'addr', 'addrFull', '소재지'
   ]);
-  const composed = direct || [item.hjguSido, item.hjguDong, item.daepyoLotno, item.buldNm, item.buldList].filter(Boolean).join(' ');
+  if (direct && clean(direct) && !hasJsonFragment(direct)) return clean(direct);
+  const composed = [item.hjguSido, item.hjguSigu, item.hjguDong, item.hjguRd, item.daepyoLotno, item.buldNm, item.buldList]
+    .filter(Boolean).join(' ');
   const address = clean(composed);
   if (!address || hasJsonFragment(address)) return '주소 확인 필요';
   return address;
@@ -215,8 +229,12 @@ function objectToItem(item, requestedCourt, requestedCourtCode) {
   const minBid = money(pick(item, ['notifyMinmaePrice1', 'fstPbancLwsDspslPrc', 'lwsDspslPrc', '최저매각가격', '최저가']));
   const rateRaw = money(pick(item, ['notifyMinmaePriceRate1', 'lwsDspslPrcRate', '최저가율']));
   const bidRate = rateRaw ? (rateRaw > 1 ? rateRaw / 100 : rateRaw) : (appraisal && minBid ? minBid / appraisal : 1);
-  const failRaw = pick(item, ['yuchalCnt', 'dspslDxdyDnum', 'fbCnt', '유찰횟수']);
-  const failCount = Number.isFinite(Number(failRaw)) ? Number(failRaw) : money(failRaw);
+  // 목록의 개별 물건 번호는 mokmulSer다(일괄매각 사건은 maemulSer가 같은 묶음 번호로 반복되고 mokmulSer가 1..N로 나뉜다).
+  const itemNo = normalizeItemNo(pick(item, ['mokmulSer', 'maemulSer', 'dspslGdsSeq', 'dspslObjctSeq']));
+  const attemptRaw = pick(item, ['yuchalCnt', 'maeGiilCnt', 'dspslDxdyDnum']);
+  const attemptNo = Number.isFinite(Number(attemptRaw)) && Number(attemptRaw) > 0 ? Number(attemptRaw) : 0;
+  // 대법원 목록의 yuchalCnt는 유찰횟수(=물건상세 flbdNcnt)다. 예: 114426 물건1은 1회.
+  const failCount = failCountFromOfficialField(attemptNo);
   const saleDateRaw = clean(pick(item, ['maeGiil', 'dspslDxdyYmd', 'dxdyYmd', '매각기일']));
   const score = scoreCandidate({ appraisal, minBid, bidRate, usage, failCount });
   const rawCourt = itemCourtName(item);
@@ -226,14 +244,23 @@ function objectToItem(item, requestedCourt, requestedCourtCode) {
     rawCourt,
     boCd: itemCourtCode(item),
     caseNo,
+    itemNo,
+    mokmulSer: normalizeItemNo(pick(item, ['mokmulSer'])),
+    maemulSer: normalizeItemNo(pick(item, ['maemulSer'])),
+    docid: clean(item.docid),
     address: addressFromObject(item),
+    buildingDetail: clean(pick(item, ['buldList', 'pjbBuldList'])),
+    area: clean(pick(item, ['areaList', 'pjbBuldList'])),
     usage,
     appraisal,
     minBid,
     saleDate: /^\d{8}$/.test(saleDateRaw) ? formatYmd(saleDateRaw) : saleDateRaw,
+    attemptNo,
     failCount,
     margin: appraisal && minBid ? appraisal - minBid : 0,
     bidRate,
+    minBidRatePct: minBidRatePct(appraisal, minBid) || Math.round(bidRate * 1000) / 10,
+    discountRatePct: discountRatePct(appraisal, minBid),
     score: score.score,
     decision: score.decision,
     reasons: score.reasons,
@@ -272,7 +299,8 @@ function parseHtmlItems(text, requestedCourt) {
 function canonicalDateItemKey(item) {
   const court = clean(item?.boCd || item?.court || item?.rawCourt);
   const caseNo = clean(item?.caseNo).replace(/\s+/g, '');
-  if (caseNo) return `${court}|${caseNo}`;
+  const itemNo = normalizeItemNo(item?.itemNo);
+  if (caseNo) return `${court}|${caseNo}${itemNo ? `|${itemNo}` : ''}`;
   return `${court}|${clean(item?.saleDate)}|${clean(item?.usage)}|${clean(item?.address)}`;
 }
 
@@ -369,11 +397,22 @@ function applyFilters(items, options) {
   const maxRate = Number.isFinite(parsedRate) && parsedRate > 0 ? parsedRate : 1;
   const parsedLimit = Number(options.limit);
   const limit = Number.isFinite(parsedLimit) && parsedLimit > 0 ? Math.min(100, Math.floor(parsedLimit)) : 20;
-  return items
+  const sorted = items
     .filter((x) => matchesUsage(x, options.usage))
     .filter((x) => maxRate >= 1 || !x.bidRate || x.bidRate <= maxRate)
-    .sort((a, b) => b.score - a.score || b.margin - a.margin)
-    .slice(0, limit);
+    .sort((a, b) => b.score - a.score || b.margin - a.margin || String(a.itemNo || '').localeCompare(String(b.itemNo || '')));
+  // 한 사건에 물건이 수십 개씩 있는 경우 한 사건이 목록을 독점하지 않도록 사건당 물건 수를 제한한다.
+  const perCase = new Map();
+  const limited = [];
+  for (const item of sorted) {
+    const key = `${item.boCd || item.court}|${item.caseNo}`;
+    const count = perCase.get(key) || 0;
+    if (count >= MAX_ITEMS_PER_CASE) continue;
+    perCase.set(key, count + 1);
+    limited.push(item);
+    if (limited.length >= limit) break;
+  }
+  return limited;
 }
 
 function hasReachableEmptyDateResult(debug) {
@@ -462,7 +501,7 @@ async function findAuctionsByDate(options = {}) {
 
         if (extracted.items.length) {
           const filtered = applyFilters(extracted.items, options);
-          return { ok: true, verified: true, court: courtName, start: formatYmd(startYmd), end: formatYmd(endYmd), count: filtered.length, items: filtered, debug };
+          return { ok: true, verified: true, court: courtName, start: formatYmd(startYmd), end: formatYmd(endYmd), count: filtered.length, items: filtered, fetchedAt: new Date().toISOString(), source: SOURCE, maxItemsPerCase: MAX_ITEMS_PER_CASE, debug };
         }
       } catch (e) {
         attempt.error = e.message || String(e);
@@ -483,6 +522,8 @@ async function findAuctionsByDate(options = {}) {
       end: formatYmd(endYmd),
       count: 0,
       items: [],
+      fetchedAt: new Date().toISOString(),
+      source: SOURCE,
       debug,
     };
   }
@@ -503,5 +544,6 @@ async function findAuctionsByDate(options = {}) {
 
 module.exports = {
   findAuctionsByDate,
-  __test: { buildPayload, extractItems, canonicalDateItemKey, hasReachableEmptyDateResult },
+  MAX_ITEMS_PER_CASE,
+  __test: { buildPayload, extractItems, canonicalDateItemKey, hasReachableEmptyDateResult, applyFilters, objectToItem },
 };

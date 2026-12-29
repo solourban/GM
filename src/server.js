@@ -4,6 +4,7 @@ const path = require('path');
 const cors = require('cors');
 const packageJson = require('../package.json');
 const molitActivity = require('./molitActivity');
+const itemIdentity = require('./itemIdentity');
 
 const app = express();
 app.disable('x-powered-by');
@@ -1525,8 +1526,16 @@ function validateFetchLookupInput(body = {}) {
     };
   }
 
+  const itemNoRaw = body.itemNo ?? body.dspslGdsSeq ?? body.gdsSeq ?? body.maemulSer ?? '';
+  const itemNoText = ['string', 'number'].includes(typeof itemNoRaw) ? String(itemNoRaw).trim() : '';
+  if (itemNoText && !/^\d{1,3}$/.test(itemNoText)) {
+    return { error: '물건번호는 1~3자리 숫자로 입력하세요.' };
+  }
+  const itemNo = itemNoText ? itemIdentity.normalizeItemNo(itemNoText) : '';
+  if (itemNoText && !itemNo) return { error: '물건번호는 1~3자리 숫자로 입력하세요.' };
+
   return {
-    value: { jiwonNm: court.normalized, saYear, saSer },
+    value: { jiwonNm: court.normalized, saYear, saSer, itemNo },
     court,
   };
 }
@@ -1572,7 +1581,23 @@ app.post('/api/fetch', async (req, res) => {
         court: input.court,
       }));
     }
-    return res.json({ ok: true, raw: result, elapsed: result.elapsed, court: input.court, requestId: req.requestId });
+    const identity = itemIdentity.verifyItemIdentity(
+      { court: result.court, caseNo: result.caseNo, itemNo: input.value.itemNo },
+      {
+        court: result.court,
+        caseNo: result.caseNo,
+        selectedItemNo: result.selectedItemNo,
+        itemCount: result.itemCount,
+        itemSelectionRequired: result.itemSelectionRequired,
+      },
+    );
+    if (result.itemNotFound) {
+      identity.status = 'mismatch';
+      identity.matched = false;
+      identity.reasons = [`요청한 물건번호 ${input.value.itemNo}이(가) 이 사건 물건 목록(${result.itemCount}개)에 없습니다.`];
+    }
+    result.itemIdentity = identity;
+    return res.json({ ok: true, raw: result, identity, elapsed: result.elapsed, court: input.court, requestId: req.requestId });
   } catch (e) {
     logException('fetch', req, e);
     return res.status(500).json(errorBody(req, '사건 조회 중 오류가 발생했습니다.', {
@@ -1649,7 +1674,29 @@ app.post('/api/analyze', (req, res) => {
   try {
     const input = validateAnalyzeInput(req.body || {});
     if (input.error) return res.status(400).json(errorBody(req, input.error, { reasonCode: 'INVALID_ANALYZE_INPUT' }));
+    const raw = input.value.raw || {};
+    // 동일 물건임을 확인하지 못한 조회 결과로는 권리분석·수익률 산출을 진행하지 않는다.
+    if (raw.itemSelectionRequired || raw.itemNotFound) {
+      return res.status(409).json(errorBody(req, '다물건 사건입니다. 물건번호를 선택해 개별 물건을 확인한 뒤 권리분석을 실행하세요.', {
+        reasonCode: 'ITEM_SELECTION_REQUIRED',
+        itemCount: raw.itemCount || 0,
+      }));
+    }
+    if (raw.itemIdentity?.status === 'mismatch' || (raw.requestedItemNo && raw.selectedItemNo && String(raw.requestedItemNo) !== String(raw.selectedItemNo))) {
+      return res.status(409).json(errorBody(req, '선택한 물건번호와 조회 결과가 일치하지 않아 권리분석을 실행할 수 없습니다. 물건을 다시 조회하세요.', {
+        reasonCode: 'ITEM_IDENTITY_MISMATCH',
+      }));
+    }
     const result = analyzeCase(input.value);
+    result.integrity = {
+      status: raw.itemIdentity?.status || (raw.itemCount ? (raw.selectedItemNo ? 'matched' : 'unconfirmed') : 'unverified'),
+      itemNo: raw.selectedItemNo || '',
+      itemCount: raw.itemCount || 0,
+      source: raw.source || null,
+      fetchedAt: raw.fetchedAt || null,
+      rightsStatus: Array.isArray(raw.rights) && raw.rights.length ? 'provided' : 'unconfirmed',
+      rightsNote: '등기부 권리 목록은 자동 조회되지 않습니다. 입력한 말소기준·특수권리만 반영했습니다.',
+    };
     res.json({ ok: true, result, report: result, requestId: req.requestId });
   } catch (e) {
     logException('analyze', req, e);

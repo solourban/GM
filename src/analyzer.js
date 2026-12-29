@@ -825,6 +825,8 @@ function analyzeCase(raw, region = 'other') {
   const pre = {
     case: safeRaw.caseNo,
     court: safeRaw.court,
+    itemNo: cleanText(safeRaw.selectedItemNo || basic['물건번호'] || ''),
+    itemCount: Number(safeRaw.itemCount || 0),
     basic,
     malso,
     rights: analyzedRights,
@@ -835,6 +837,8 @@ function analyzeCase(raw, region = 'other') {
     risk,
     bidRec,
     url: safeRaw.url,
+    source: safeRaw.source || null,
+    fetchedAt: safeRaw.fetchedAt || null,
   };
   return { ...pre, explanation: generateExplanation(pre) };
 }

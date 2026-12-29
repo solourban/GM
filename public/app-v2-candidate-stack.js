@@ -32,12 +32,22 @@
     return window.__auctionV2?.tabResultsRoot?.() || document.getElementById('v2TabResultsSection');
   }
 
-  function stackKey(caseNo) {
+  function stackKey(caseNo, itemNo = '') {
+    const base = compact(caseNo || 'unknown');
+    const seq = clean(itemNo).replace(/[^0-9]/g, '');
+    return seq ? `${base}#${seq}` : base;
+  }
+
+  function memeKeyLegacy(caseNo) {
     return compact(caseNo || 'unknown');
   }
 
-  function memoKey(caseNo) {
-    return `${MEMO_PREFIX}${stackKey(caseNo)}`;
+  function memoKey(caseNo, itemNo = '') {
+    return `${MEMO_PREFIX}${stackKey(caseNo, itemNo)}`;
+  }
+
+  function itemKeyOf(item) {
+    return stackKey(item?.caseNo, item?.itemNo);
   }
 
   function loadJsonList(storage, key) {
@@ -72,42 +82,47 @@
     saveJsonList(localStorage, SAVED_KEY, items, 50);
   }
 
-  function loadMemo(caseNo) {
+  function loadMemo(caseNo, itemNo = '') {
     try {
-      return sessionStorage.getItem(memoKey(caseNo)) || localStorage.getItem(memoKey(caseNo)) || '';
+      return sessionStorage.getItem(memoKey(caseNo, itemNo))
+        || localStorage.getItem(memoKey(caseNo, itemNo))
+        || sessionStorage.getItem(memoKey(caseNo))
+        || localStorage.getItem(memoKey(caseNo))
+        || '';
     } catch (_) {
       return '';
     }
   }
 
   function saveCandidate(candidate) {
-    const key = stackKey(candidate.caseNo);
+    const key = itemKeyOf(candidate);
     if (!key || key === 'unknown') return;
 
     const stack = loadStack();
-    const filtered = stack.filter((item) => stackKey(item.caseNo) !== key);
+    const filtered = stack.filter((item) => itemKeyOf(item) !== key);
     const next = [{ ...candidate, addedAt: new Date().toISOString() }, ...filtered];
     saveStack(next);
   }
 
-  function promoteCandidate(caseNo) {
-    const key = stackKey(caseNo);
+  function promoteCandidate(keyOrCase, itemNo = '') {
+    const key = itemNo ? stackKey(keyOrCase, itemNo) : compact(keyOrCase);
     if (!key || key === 'unknown') return false;
 
-    const stackItem = loadStack().find((item) => stackKey(item.caseNo) === key);
+    const stack = loadStack();
+    const stackItem = stack.find((item) => itemKeyOf(item) === key || stackKey(item.caseNo) === key);
     if (!stackItem) return false;
 
-    const memo = clean(loadMemo(stackItem.caseNo));
+    const memo = clean(loadMemo(stackItem.caseNo, stackItem.itemNo));
     const saved = loadSavedCandidates();
-    const filtered = saved.filter((item) => stackKey(item.caseNo) !== key);
+    const filtered = saved.filter((item) => itemKeyOf(item) !== itemKeyOf(stackItem));
     const next = [{ ...stackItem, memo, savedAt: new Date().toISOString(), source: stackItem.source || '임시 비교 목록' }, ...filtered];
     saveSavedCandidates(next);
     return true;
   }
 
-  function removeCandidate(caseNo) {
-    const key = stackKey(caseNo);
-    saveStack(loadStack().filter((item) => stackKey(item.caseNo) !== key));
+  function removeCandidate(keyOrCase, itemNo = '') {
+    const key = itemNo ? stackKey(keyOrCase, itemNo) : compact(keyOrCase);
+    saveStack(loadStack().filter((item) => itemKeyOf(item) !== key));
   }
 
   function clearStack() {
@@ -119,6 +134,7 @@
   function candidateFromButton(button) {
     const court = clean(button.dataset.dateSearchCourt || '');
     const address = clean(button.dataset.dateSearchAddress || '');
+    const itemNo = clean(button.dataset.dateSearchItem || '');
     const row = button.closest('tr');
     if (!row) {
       const card = button.closest('.v2-date-item-card');
@@ -126,14 +142,16 @@
       const grid = Array.from(card.querySelectorAll('.v2-date-item-grid b')).map((el) => clean(el.textContent));
       return {
         caseNo: clean(button.dataset.dateSearchCase || card.querySelector('h4')?.textContent || ''),
+        itemNo,
         court,
         address,
         saleDate: clean(card.querySelector('.v2-date-item-head strong')?.textContent || ''),
         usage: grid[0] || '',
         minBid: grid[1] || '',
         appraisal: grid[2] || '',
-        discount: grid[3] || '',
-        failCount: '',
+        minBidRate: grid[3] || '',
+        discount: grid[4] || '',
+        failCount: clean(grid[5] || '').replace(/[^0-9]/g, ''),
         reason: clean(card.querySelector('.v2-date-item-reasons')?.textContent || ''),
         source: '매각기일 추천',
       };
@@ -141,23 +159,30 @@
     const cells = Array.from(row.children).map((cell) => clean(cell.textContent));
     return {
       caseNo: clean(button.dataset.dateSearchCase || cells[2]),
+      itemNo,
       court,
       address,
       saleDate: cells[3] || '',
       usage: cells[4] || '',
       minBid: cells[5] || '',
       appraisal: cells[6] || '',
-      discount: cells[7] || '',
+      rateDiscount: cells[7] || '',
       failCount: cells[8] || '',
       reason: cells[9] || '',
       source: '매각기일 추천',
     };
   }
 
-  function discountRate(item) {
+  function minBidRate(item) {
     const minBid = numberValue(item?.minBid);
     const appraisal = numberValue(item?.appraisal);
     return minBid && appraisal ? (minBid / appraisal) * 100 : 0;
+  }
+
+  // 감정가 대비 최저가율이 70%면 할인율은 30%다.
+  function discountRate(item) {
+    const rate = minBidRate(item);
+    return rate > 0 ? Math.max(0, 100 - rate) : 0;
   }
 
   function percent(value) {
@@ -192,10 +217,10 @@
     const minBid = numberValue(item.minBid);
     const appraisal = numberValue(item.appraisal);
     const failCount = Number(item.failCount || 0);
-    const hasMemo = clean(item.memo || loadMemo(item.caseNo)).length > 0;
+    const hasMemo = clean(item.memo || loadMemo(item.caseNo, item.itemNo)).length > 0;
 
     if (minBid > 0) score += 20;
-    if (appraisal > 0 && minBid > 0) score += Math.max(0, 40 - Math.round(discountRate(item) / 3));
+    if (appraisal > 0 && minBid > 0) score += Math.max(0, Math.min(40, Math.round(discountRate(item) * 0.4)));
     if (failCount > 0) score += Math.min(20, failCount * 2);
     if (isHousing(item)) score += 10;
     if (hasMemo) score += 10;
@@ -206,11 +231,11 @@
     const minBid = numberValue(item.minBid);
     const appraisal = numberValue(item.appraisal);
     const failCount = Number(item.failCount || 0);
-    const hasMemo = clean(item.memo || loadMemo(item.caseNo)).length > 0;
-    const rate = discountRate(item);
+    const hasMemo = clean(item.memo || loadMemo(item.caseNo, item.itemNo)).length > 0;
+    const rate = minBidRate(item);
 
     if (score >= 70 && hasMemo) return '가격 조건과 검토 흔적이 모두 있어 우선 확인할 만한 후보입니다.';
-    if (appraisal > 0 && minBid > 0 && rate <= 60) return '감정가 대비 최저가 비율이 낮아 가격 관점에서 먼저 볼 만합니다.';
+    if (appraisal > 0 && minBid > 0 && rate <= 60) return '감정가 대비 최저가율이 낮아 가격 관점에서 먼저 볼 만합니다. (권리분석 전)';
     if (failCount >= 5) return '유찰 이력이 많아 가격 변동성과 사유 확인이 필요한 후보입니다.';
     if (isHousing(item)) return '주거형 후보로 권리관계와 점유자를 확인해볼 만합니다.';
     if (score >= 50) return '기초 조건이 비교 목록 안에서 상대적으로 양호한 후보입니다.';
@@ -224,9 +249,9 @@
       .slice(0, limit);
   }
 
-  function isSaved(caseNo) {
-    const key = stackKey(caseNo);
-    return loadSavedCandidates().some((item) => stackKey(item.caseNo) === key);
+  function isSaved(caseNo, itemNo = '') {
+    const key = stackKey(caseNo, itemNo);
+    return loadSavedCandidates().some((item) => itemKeyOf(item) === key);
   }
 
   function parseCaseNo(value) {
@@ -239,21 +264,31 @@
     return { year, serial };
   }
 
-  function candidateCourtFor(caseNo) {
-    const key = stackKey(caseNo);
-    const match = loadStack().find((item) => stackKey(item.caseNo) === key);
-    return clean(match?.court || '');
+  function candidateForKey(keyOrCase) {
+    const key = compact(keyOrCase);
+    return loadStack().find((item) => itemKeyOf(item) === key || stackKey(item.caseNo) === key) || null;
   }
 
-  function fillSearchFromCandidate(caseNo) {
+  function candidateCourtFor(keyOrCase) {
+    const found = candidateForKey(keyOrCase);
+    return clean(found?.court || '');
+  }
+
+  function fillSearchFromCandidate(keyOrCase) {
+    const candidate = candidateForKey(keyOrCase);
+    const caseNo = clean(candidate?.caseNo || keyOrCase);
     const parsed = parseCaseNo(caseNo);
-    const court = candidateCourtFor(caseNo);
+    const court = clean(candidate?.court || '');
+    const itemNo = clean(candidate?.itemNo || '');
     if (window.__auctionV2?.fillSearchForm) {
       window.__auctionV2.fillSearchForm({
         court,
         year: parsed.year,
         serial: parsed.serial,
-        message: '임시 비교 목록의 사건번호를 물건 검색 탭에 입력했습니다. 물건 기본정보 조회를 눌러 확인하세요.',
+        itemNo,
+        message: itemNo
+          ? `임시 비교 목록의 사건번호와 물건번호(${itemNo}번)를 물건 검색 탭에 입력했습니다. 물건 기본정보 조회를 눌러 확인하세요.`
+          : '임시 비교 목록의 사건번호를 물건 검색 탭에 입력했습니다. 물건 기본정보 조회를 눌러 확인하세요.',
       });
       return;
     }
@@ -268,6 +303,7 @@
         serial.value = parsed.serial;
         serial.focus();
       }
+      if (window.__auctionV2?.state) window.__auctionV2.state.pendingItemNo = itemNo;
     }, 80);
   }
 
@@ -275,9 +311,9 @@
     if (!items.length) return '';
 
     const lowestMinBid = pickLowest(items, (item) => numberValue(item.minBid));
-    const bestDiscount = pickLowest(items, discountRate);
+    const bestDiscount = pickHighest(items, discountRate);
     const mostFailed = pickHighest(items, (item) => Number(item.failCount || 0));
-    const memoCount = items.filter((item) => clean(loadMemo(item.caseNo))).length;
+    const memoCount = items.filter((item) => clean(loadMemo(item.caseNo, item.itemNo))).length;
     const top = topCandidates(items, 3);
 
     return `
@@ -286,14 +322,14 @@
         <h3>우선 검토 후보 요약</h3>
         <p class="v2-note">현재 임시 비교 목록 기준의 단순 랭킹입니다. 실제 입찰 판단은 권리분석과 원본 서류 확인 후 결정해야 합니다.</p>
         <div class="v2-grid four">
-          <div class="v2-info"><div class="k">최저가 최저</div><div class="v">${esc(lowestMinBid?.item?.caseNo || '-')}</div><small>${formatWon(lowestMinBid?.item?.minBid)}</small></div>
-          <div class="v2-info"><div class="k">할인율 최대</div><div class="v">${esc(bestDiscount?.item?.caseNo || '-')}</div><small>최저가/감정가 ${percent(bestDiscount?.value)}</small></div>
-          <div class="v2-info"><div class="k">유찰 최다</div><div class="v">${esc(mostFailed?.item?.caseNo || '-')}</div><small>${esc(mostFailed?.item?.failCount ?? '-')}회</small></div>
+          <div class="v2-info"><div class="k">최저가 최저</div><div class="v">${esc(lowestMinBid?.item?.caseNo || '-')}${lowestMinBid?.item?.itemNo ? ` · ${esc(lowestMinBid.item.itemNo)}번` : ''}</div><small>${formatWon(lowestMinBid?.item?.minBid)}</small></div>
+          <div class="v2-info"><div class="k">할인율 최대</div><div class="v">${esc(bestDiscount?.item?.caseNo || '-')}${bestDiscount?.item?.itemNo ? ` · ${esc(bestDiscount.item.itemNo)}번` : ''}</div><small>최저가율 ${percent(minBidRate(bestDiscount?.item))} · 할인율 ${percent(bestDiscount?.value)}</small></div>
+          <div class="v2-info"><div class="k">유찰 최다</div><div class="v">${esc(mostFailed?.item?.caseNo || '-')}${mostFailed?.item?.itemNo ? ` · ${esc(mostFailed.item.itemNo)}번` : ''}</div><small>${esc(mostFailed?.item?.failCount ?? '-')}회</small></div>
           <div class="v2-info"><div class="k">메모 있는 후보</div><div class="v">${memoCount}건</div><small>전체 ${items.length}건 중</small></div>
         </div>
         <h4>우선 검토 후보 1~3순위</h4>
         <ol class="v2-list">
-          ${top.map(({ item, score, decision }) => `<li>${esc(item.caseNo || '-')} · 점수 ${score} · ${esc(decision)}</li>`).join('')}
+          ${top.map(({ item, score, decision }) => `<li>${esc(item.caseNo || '-')}${item.itemNo ? ` · 물건 ${esc(item.itemNo)}번` : ''} · 점수 ${score} · ${esc(decision)}</li>`).join('')}
         </ol>
       </section>
     `;
@@ -301,33 +337,34 @@
 
   function renderRows(items) {
     if (!items.length) {
-      return '<p class="v2-note">아직 임시 비교 목록에 담긴 후보가 없습니다. 매각기일 추천에서 “이 사건 조회”를 누르면 여기에 쌓입니다.</p>';
+      return '<p class="v2-note">아직 임시 비교 목록에 담긴 후보가 없습니다. 매각기일 추천에서 “이 물건 조회”를 누르면 여기에 쌓입니다.</p>';
     }
 
     return `
       <div class="v2-detail-table-wrap">
         <table class="v2-detail-table">
           <thead>
-            <tr><th>사건번호</th><th>매각기일</th><th>용도</th><th>최저가</th><th>감정가</th><th>할인율</th><th>유찰</th><th>메모</th><th>관리</th></tr>
+            <tr><th>사건번호 / 물건번호</th><th>매각기일</th><th>용도</th><th>최저가</th><th>감정가</th><th>최저가율 / 할인율</th><th>유찰</th><th>메모</th><th>관리</th></tr>
           </thead>
           <tbody>
             ${items.map((item) => {
-              const memo = clean(loadMemo(item.caseNo));
-              const saved = isSaved(item.caseNo);
+              const key = itemKeyOf(item);
+              const memo = clean(loadMemo(item.caseNo, item.itemNo));
+              const saved = isSaved(item.caseNo, item.itemNo);
               return `
                 <tr>
-                  <td>${esc(item.caseNo || '-')}</td>
+                  <td>${esc(item.caseNo || '-')}${item.itemNo ? `<br><small>물건 ${esc(item.itemNo)}번</small>` : ''}</td>
                   <td>${esc(item.saleDate || '-')}</td>
                   <td>${esc(item.usage || '-')}</td>
                   <td>${esc(formatWon(item.minBid))}</td>
                   <td>${esc(formatWon(item.appraisal))}</td>
-                  <td>${percent(discountRate(item))}</td>
+                  <td>${percent(minBidRate(item))}<br><small>할인 ${percent(discountRate(item))}</small></td>
                   <td>${esc(item.failCount || '-')}</td>
                   <td>${esc(memo || '-')}</td>
                   <td>
-                    <button type="button" class="v2-small-btn" data-search-candidate="${esc(item.caseNo || '')}">조회하기</button>
-                    <button type="button" class="v2-small-btn" data-save-candidate="${esc(item.caseNo || '')}" ${saved ? 'disabled' : ''}>${saved ? '저장됨' : '저장 후보 추가'}</button>
-                    <button type="button" class="v2-small-btn" data-remove-candidate="${esc(item.caseNo || '')}">삭제</button>
+                    <button type="button" class="v2-small-btn" data-search-candidate="${esc(key)}">조회하기</button>
+                    <button type="button" class="v2-small-btn" data-save-candidate="${esc(key)}" ${saved ? 'disabled' : ''}>${saved ? '저장됨' : '저장 후보 추가'}</button>
+                    <button type="button" class="v2-small-btn" data-remove-candidate="${esc(key)}">삭제</button>
                   </td>
                 </tr>
               `;

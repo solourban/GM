@@ -57,9 +57,11 @@
     const caseNo = normalizeCaseNo(rawCaseNo, rawYear);
     const year = yearFromCaseNo(caseNo, rawYear);
     const court = normalizeCourt(s.raw?.court || basic['법원'] || s.report?.court || s.court || s.form?.court || s.caseData?.court);
+    const itemNo = clean(s.raw?.selectedItemNo || basic['물건번호'] || s.report?.itemNo || '').replace(/[^0-9]/g, '');
 
     if (!court || !caseNo) return null;
-    return { court, year, caseNo, key: `${STORAGE_PREFIX}${court}:${year || 'no-year'}:${caseNo}` };
+    const itemSuffix = itemNo ? `#${itemNo}` : '';
+    return { court, year, caseNo, itemNo, key: `${STORAGE_PREFIX}${court}:${year || 'no-year'}:${caseNo}${itemSuffix}` };
   }
 
   function caseKeyFromState() {
