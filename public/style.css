@@ -369,7 +369,7 @@ input, select, button { font-family: inherit; font-size: inherit; color: inherit
 }
 .v2-onbid-status {
   display: grid;
-  grid-template-columns: repeat(3,minmax(0,1fr));
+  grid-template-columns: repeat(4,minmax(0,1fr));
   gap: 8px;
   margin-top: 12px;
 }
@@ -392,6 +392,28 @@ input, select, button { font-family: inherit; font-size: inherit; color: inherit
 .v2-onbid-status .v2-pill {
   padding: 3px 7px;
   font-size: 11px;
+}
+.v2-onbid-api-alert {
+  margin-top: 10px;
+  padding: 12px 14px;
+  border: 1px solid #fecdca;
+  border-left: 4px solid var(--danger);
+  border-radius: 12px;
+  background: #fff7f7;
+  color: #7a1d14;
+}
+.v2-onbid-api-alert strong {
+  display: block;
+  font-size: 13.5px;
+  line-height: 1.45;
+}
+.v2-onbid-api-alert p {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+.v2-onbid-api-alert .v2-cta-row {
+  margin-top: 8px;
 }
 .v2-onbid-search {
   margin-top: 14px;
@@ -1095,7 +1117,7 @@ input, select, button { font-family: inherit; font-size: inherit; color: inherit
     gap: 5px;
   }
   body .v2-onbid-status {
-    grid-template-columns: repeat(3,minmax(0,1fr));
+    grid-template-columns: repeat(2,minmax(0,1fr));
     gap: 6px;
     margin-top: 8px;
   }

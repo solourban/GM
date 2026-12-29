@@ -186,6 +186,7 @@ function resetSession() {
   session.warmedAt = 0;
   session.lastError = '';
   inflightWarmup = null;
+  ITEM_DETAIL_CACHE.clear();
 }
 
 async function warmupSession({ force = false } = {}) {
@@ -462,7 +463,11 @@ function buildCaseItems({ goodsList = [], objectsList = [], deadlines = [] } = {
       attemptNo: failCount,
       failCount,
       depositRate: depositRate === '' ? '' : `${depositRate}%`,
-      usage: getUsageName(gd.lclDspslGdsLstUsgCd || obj.lclDspslGdsLstUsgCd, gd.mclDspslGdsLstUsgCd || obj.mclDspslGdsLstUsgCd),
+      usage: getUsageName(
+        gd.lclDspslGdsLstUsgCd || obj.lclDspslGdsLstUsgCd,
+        gd.mclDspslGdsLstUsgCd || obj.mclDspslGdsLstUsgCd,
+        gd.sclDspslGdsLstUsgCd || obj.sclDspslGdsLstUsgCd,
+      ),
       address: joinCourtObjectAddress(obj) || joinCourtObjectAddress(gd),
       buildingName: obj.bldNm || gd.bldNm || '',
       buildingDetail: obj.bldDtlDts || gd.bldDtlDts || '',
@@ -641,14 +646,27 @@ async function populateCase(result, { courtName, cortOfcCd, csNo, itemNo = '' })
 }
 
 // 대법원 물건상세(PGJ15B)의 flbdNcnt·감정가·최저가는 해당 물건번호의 공식 값이다.
-// 사건내역의 dspslDxdyDnum이 재매각 이력 등으로 공식 유찰횟수와 어긋나는 사건이 있어,
-// 물건번호가 선택된 경우에만 물건상세 1회를 추가로 확인해 해당 물건 값을 공식 값으로 보정한다.
-async function enrichSelectedItemFromDetail(result, { cortOfcCd, csNo }) {
-  const itemNo = normalizeItemNo(result.selectedItemNo);
-  const selected = Array.isArray(result.items) ? result.items.find((item) => item.itemNo === itemNo) : null;
-  if (!itemNo || !selected) return;
+// 사건내역의 dspslDxdyDnum은 재매각 이력 등으로 공식 유찰횟수와 어긋나는 사건이 있어
+// (예: 천안지원 2024타경4291 1번은 dnum=4지만 공식 flbdNcnt=3, 매각기일 목록 yuchalCnt=3),
+// 물건상세 flbdNcnt를 유찰횟수의 유일한 기준으로 삼는다. 물건상세 결과는 짧게 캐시해
+// 물건번호 선택 전 목록 보정과 선택 후 상세 보정이 같은 값을 쓰도록 한다.
+const ITEM_DETAIL_CACHE_TTL_MS = 10 * 60 * 1000;
+const ITEM_DETAIL_CACHE = new Map();
+const ITEM_LIST_ENRICH_MAX_ITEMS = 10;
+const ITEM_LIST_ENRICH_CONCURRENCY = 3;
+
+function todayYmdKst() {
+  if (/^\d{8}$/.test(String(process.env.COURT_TODAY_YMD || ''))) return String(process.env.COURT_TODAY_YMD);
+  return new Date(Date.now() + 9 * 60 * 60 * 1000).toISOString().slice(0, 10).replace(/-/g, '');
+}
+
+async function fetchItemDetail({ cortOfcCd, csNo, itemNo }) {
+  const cacheKey = `${cortOfcCd}|${csNo}|${itemNo}`;
+  const cached = ITEM_DETAIL_CACHE.get(cacheKey);
+  if (cached && Date.now() - cached.at < ITEM_DETAIL_CACHE_TTL_MS) return cached.value;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), CALL_TIMEOUT_MS);
+  let value = null;
   try {
     const headers = {
       ...HEADERS,
@@ -660,45 +678,100 @@ async function enrichSelectedItemFromDetail(result, { cortOfcCd, csNo }) {
     const res = await fetch(`${BASE}/pgj/pgj15B/selectAuctnCsSrchRslt.on`, {
       method: 'POST',
       headers,
-      body: JSON.stringify({ dma_srchGdsDtlSrch: { csNo: result._internalCsNo || csNo, cortOfcCd, dspslGdsSeq: itemNo, pgmId: 'PGJ151F01', srchInfo: {} } }),
+      body: JSON.stringify({ dma_srchGdsDtlSrch: { csNo, cortOfcCd, dspslGdsSeq: itemNo, pgmId: 'PGJ151F01', srchInfo: {} } }),
       signal: controller.signal,
     });
-    if (!res.ok) return;
-    const payload = await res.json().catch(() => null);
-    const dx = payload?.data?.dma_result?.dspslGdsDxdyInfo;
-    if (!dx || typeof dx !== 'object') return;
-    const detail = {};
-    if (Number.isFinite(Number(dx.flbdNcnt)) && Number(dx.flbdNcnt) >= 0) {
-      const officialFail = Math.floor(Number(dx.flbdNcnt));
-      selected.failCount = officialFail;
-      result.basic['유찰횟수'] = `${officialFail}회`;
-      detail.failCount = officialFail;
-    }
-    const officialAppraisal = toAmount(dx.aeeEvlAmt);
-    if (officialAppraisal > 0) {
-      selected.appraisalAmount = officialAppraisal;
-      selected.minBidRatePct = minBidRatePct(officialAppraisal, selected.minPrice);
-      selected.discountRatePct = discountRatePct(officialAppraisal, selected.minPrice);
-      result.basic['감정평가액'] = formatMoney(officialAppraisal);
-      detail.appraisalAmount = officialAppraisal;
-    }
-    const officialMin = pickLowestPrice(dx);
-    if (officialMin > 0) {
-      selected.minPrice = officialMin;
-      selected.minBidRatePct = minBidRatePct(selected.appraisalAmount, officialMin);
-      selected.discountRatePct = discountRatePct(selected.appraisalAmount, officialMin);
-      result.basic['최저매각가격'] = formatMoney(officialMin);
-      detail.minPrice = officialMin;
-    }
-    if (Object.keys(detail).length) {
-      result.officialItemDetail = { ...detail, source: '대법원 물건상세(PGJ15B)' };
-      result.debug.steps.push(`공식 물건상세 보정: ${Object.entries(detail).map(([k, v]) => `${k}=${v}`).join(', ')}`);
+    if (res.ok) {
+      const payload = await res.json().catch(() => null);
+      const dx = payload?.data?.dma_result?.dspslGdsDxdyInfo;
+      if (dx && typeof dx === 'object' && Object.keys(dx).length) value = dx;
     }
   } catch (_) {
-    // 상세 보정 실패는 기본 조회 결과를 막지 않는다.
+    value = null;
   } finally {
     clearTimeout(timer);
   }
+  ITEM_DETAIL_CACHE.set(cacheKey, { at: Date.now(), value });
+  return value;
+}
+
+// 물건상세의 공식 값(유찰횟수 flbdNcnt·감정가·최저가)을 물건 항목에 반영하고
+// 선택된 물건이면 기본정보(basic)에도 함께 반영한다.
+function applyOfficialItemDetail(result, item, dx) {
+  if (!item || !dx) return {};
+  const detail = {};
+  if (Number.isFinite(Number(dx.flbdNcnt)) && Number(dx.flbdNcnt) >= 0) {
+    const officialFail = Math.floor(Number(dx.flbdNcnt));
+    item.failCount = officialFail;
+    item.attemptNo = officialFail;
+    item.officialFailCount = true;
+    detail.failCount = officialFail;
+  }
+  const officialAppraisal = toAmount(dx.aeeEvlAmt);
+  if (officialAppraisal > 0) {
+    item.appraisalAmount = officialAppraisal;
+    detail.appraisalAmount = officialAppraisal;
+  }
+  const officialMin = pickLowestPrice(dx);
+  if (officialMin > 0) {
+    item.minPrice = officialMin;
+    detail.minPrice = officialMin;
+  }
+  if (officialAppraisal > 0 || officialMin > 0) {
+    item.minBidRatePct = minBidRatePct(item.appraisalAmount, item.minPrice);
+    item.discountRatePct = discountRatePct(item.appraisalAmount, item.minPrice);
+  }
+  const selected = normalizeItemNo(result.selectedItemNo) === normalizeItemNo(item.itemNo);
+  if (selected) {
+    if (detail.failCount !== undefined) result.basic['유찰횟수'] = `${detail.failCount}회`;
+    if (detail.appraisalAmount !== undefined) result.basic['감정평가액'] = formatMoney(detail.appraisalAmount);
+    if (detail.minPrice !== undefined) result.basic['최저매각가격'] = formatMoney(detail.minPrice);
+  }
+  return detail;
+}
+
+async function enrichSelectedItemFromDetail(result, { cortOfcCd, csNo }) {
+  const itemNo = normalizeItemNo(result.selectedItemNo);
+  const selected = Array.isArray(result.items) ? result.items.find((item) => item.itemNo === itemNo) : null;
+  if (!itemNo || !selected) return;
+  const internalCsNo = result._internalCsNo || csNo;
+  const dx = await fetchItemDetail({ cortOfcCd, csNo: internalCsNo, itemNo });
+  if (!dx) return;
+  const detail = applyOfficialItemDetail(result, selected, dx);
+  if (Object.keys(detail).length) {
+    result.officialItemDetail = { ...detail, source: '대법원 물건상세(PGJ15B)' };
+    result.debug.steps.push(`공식 물건상세 보정: ${Object.entries(detail).map(([k, v]) => `${k}=${v}`).join(', ')}`);
+  }
+  // 같은 사건의 다른 물건도 상세 캐시에 있으면 함께 맞춘다(물건번호 선택 목록과 단건 상세의 유찰횟수 통일).
+  for (const item of Array.isArray(result.items) ? result.items : []) {
+    if (item === selected) continue;
+    const cached = ITEM_DETAIL_CACHE.get(`${cortOfcCd}|${internalCsNo}|${item.itemNo}`);
+    if (cached?.value) applyOfficialItemDetail(result, item, cached.value);
+  }
+}
+
+// 물건번호를 아직 고르지 않은 다물건 사건에서, 현재 매각기일이 남아 있는 물건 수가 적으면(10개 이하)
+// 물건상세를 병렬로 제한 조회해 목록의 유찰횟수·금액도 공식 값으로 맞춘다.
+// 59개 물건처럼 큰 사건은 호출을 늘리지 않고, 선택한 물건만 상세로 보정한다.
+async function enrichItemListFromDetail(result, { cortOfcCd, csNo }) {
+  const items = Array.isArray(result.items) ? result.items : [];
+  if (items.length <= 1 || items.length > ITEM_LIST_ENRICH_MAX_ITEMS) return;
+  const internalCsNo = result._internalCsNo || csNo;
+  const today = todayYmdKst();
+  const targets = items.filter((item) => item.saleScheduled && String(item.saleDateRaw || '') >= today);
+  if (!targets.length) return;
+  let cursor = 0;
+  let enriched = 0;
+  async function worker() {
+    while (cursor < targets.length) {
+      const item = targets[cursor++];
+      const dx = await fetchItemDetail({ cortOfcCd, csNo: internalCsNo, itemNo: item.itemNo });
+      if (!dx) continue;
+      if (Object.keys(applyOfficialItemDetail(result, item, dx)).length) enriched += 1;
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(ITEM_LIST_ENRICH_CONCURRENCY, targets.length) }, worker));
+  if (enriched) result.debug.steps.push(`물건번호 선택 전 공식 물건상세 보정: ${enriched}/${targets.length}개`);
 }
 
 async function fetchCase(saYear, saSer, jiwonNm, itemNo = '') {
@@ -774,6 +847,8 @@ async function fetchCase(saYear, saSer, jiwonNm, itemNo = '') {
     // 다물건 사건에서만 물건상세를 1회 추가 확인해 선택 물건 값을 공식 값으로 보정한다.
     if (result.status === 'ok' && result.selectedItemNo && result.itemCount > 1) {
       await enrichSelectedItemFromDetail(result, { cortOfcCd, csNo });
+    } else if (result.status === 'ok' && result.itemCount > 1) {
+      await enrichItemListFromDetail(result, { cortOfcCd, csNo });
     }
   } catch (e) {
     const reasonCode = e.code || 'API_EXCEPTION';
@@ -806,9 +881,15 @@ function formatMoney(n) {
   return num.toLocaleString('ko-KR') + '원';
 }
 
-function getUsageName(lcl, mcl) {
-  const codes = { '20000': '부동산', '20100': '주거용건물', '20106': '다세대', '20104': '아파트', '20105': '연립주택', '20200': '상업용건물', '20300': '토지', '20400': '자동차' };
-  return codes[mcl] || codes[lcl] || '부동산';
+function getUsageName(lcl, mcl, scl) {
+  // 대법원 경매 물건종별 코드표(대/중/소분류). 확인된 코드만 매핑하고 나머지는 '부동산'으로 둔다.
+  const sclCodes = { '20104': '아파트', '20105': '연립주택', '20106': '다세대주택', '21101': '근린생활시설' };
+  const mclCodes = { '10100': '대지', '20100': '주거용건물', '20200': '상업용건물', '21100': '근린생활시설' };
+  const lclCodes = { '10000': '토지', '20000': '건물', '30000': '차량및운송장비', '40000': '기타' };
+  return sclCodes[String(scl || '').trim()]
+    || mclCodes[String(mcl || '').trim()]
+    || lclCodes[String(lcl || '').trim()]
+    || '부동산';
 }
 
 function getDxdyKndName(cd) {

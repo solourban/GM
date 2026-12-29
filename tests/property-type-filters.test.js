@@ -63,7 +63,7 @@ requireIncludes(rendered, '입찰 적합 여부를 판단하지 않습니다', '
 requireIncludes(dateSource, "propertyTypes()?.filter(state.items, state.propertyType)", 'date candidate filtering');
 requireIncludes(dateSource, 'data-date-property-type', 'date filter controls');
 requireIncludes(dateSource, 'v2-form v2-date-search-form', 'responsive date search form');
-requireIncludes(bulkSource, "propertyTypes().matches(row, state.propertyType)", 'bulk row filtering');
+requireIncludes(bulkSource, "propertyTypes().matches(row, propertyType)", 'bulk row filtering');
 requireIncludes(bulkSource, 'data-bulk-property-type', 'bulk filter controls');
 requireIncludes(savedSource, "propertyTypes()?.filter(items, selectedPropertyType)", 'saved candidate filtering');
 requireIncludes(savedSource, 'data-saved-property-type', 'saved filter controls');

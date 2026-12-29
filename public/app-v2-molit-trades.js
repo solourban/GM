@@ -7,12 +7,25 @@
   const ACTIVITY_SUBJECT_PREFIX = 'auction-note:v2:molit-subject:';
   const ACTIVITY_UMD_PREFIX = 'auction-note:v2:molit-umd:';
   const BID_PLAN_STORAGE_PREFIX = 'auction-note:v2.2:bid-plan:';
+  const DATE_CANDIDATE_KEY = 'auction-note:v2:selected-date-candidate';
+  const SAVED_CANDIDATES_KEY = 'auction-note:v2:saved-candidates';
+  const CANDIDATE_STACK_KEY = 'auction-note:v2:date-candidate-stack';
   const ACTIVITY_MONTHS = 12;
   const ACTIVITY_THRESHOLD = 300;
+  const TRADE_SEARCH_DEFAULT_MONTHS = 6;
+  const TRADE_SEARCH_MAX_MONTHS = 24;
   const MISMATCH_PRICE_TOLERANCE = 0.2;
   const MISMATCH_AREA_TOLERANCE = 0.15;
   const MISMATCH_MIN_SHARE = 0.1;
+  // 국토부 주택 실거래 공개 데이터는 이 세 유형만 제공한다. 상업·근린·토지·공장은 별도 확인 대상이다.
   const TRADE_TYPE_LABELS = Object.freeze({ all: '전체 유형', apt: '아파트', officetel: '오피스텔', rh: '연립·다세대' });
+  const UNSUPPORTED_USAGE_HINTS = Object.freeze({
+    commercial: '상업·근린 물건은 국토부 주택 실거래(아파트·오피스텔·연립·다세대) 데이터를 적용하지 않습니다. 상권·임대료·상업용 부동산 시세로 별도 확인하세요.',
+    land: '토지 물건은 국토부 주택 실거래 데이터를 적용하지 않습니다. 공시지가·표준지 공시지가·인근 토지 실거래로 별도 확인하세요.',
+    industrial: '공장·창고 물건은 국토부 주택 실거래 데이터를 적용하지 않습니다. 산업용 부동산 시세로 별도 확인하세요.',
+  });
+  // 거래 표본 0건일 때 사용자가 화면에서 바로 실행하는 조회 옵션.
+  let tradeSearchOptions = { caseKey: '', months: TRADE_SEARCH_DEFAULT_MONTHS, ignoreName: false };
   const clean = (value) => String(value ?? '').replace(/\s+/g, ' ').trim();
 
   function esc(value) {
@@ -110,12 +123,13 @@
     return data;
   }
 
-  async function findRecentTrades(location) {
+  async function findRecentTrades(location, options = {}) {
     const lawdCd = lawdCdFromLocation(location);
     if (!lawdCd) throw new Error('법정동코드가 없어 실거래가 조회를 할 수 없습니다.');
 
-    const aptName = candidateName(location);
-    const months = monthCandidates(6);
+    const opts = { ...optionsForLocation(location), ...options };
+    const aptName = opts.ignoreName ? '' : candidateName(location);
+    const months = monthCandidates(Math.max(1, Math.min(TRADE_SEARCH_MAX_MONTHS, Number(opts.months) || TRADE_SEARCH_DEFAULT_MONTHS)));
     const attempts = [];
     let successCount = 0;
     let lastError = null;
@@ -359,8 +373,8 @@
     return [y, m, d].filter(Boolean).join('.');
   }
 
-  function renderTradeRows(trades) {
-    if (!trades.length) return '<p class="v2-note">최근 6개월 기준 표시 가능한 실거래가가 없습니다. 단지명 필터를 빼거나 계약월을 넓히는 보완이 필요합니다.</p>';
+  function renderTradeRows(trades, months = TRADE_SEARCH_DEFAULT_MONTHS) {
+    if (!trades.length) return `<p class="v2-note">최근 ${esc(String(months))}개월 기준 표시 가능한 실거래가가 없습니다. 아래 <b>기간 확대</b> 또는 <b>단지명 필터 해제</b> 버튼으로 다시 조회할 수 있습니다.</p>`;
     return `
       <div class="v2-detail-table-wrap">
         <table class="v2-detail-table">
@@ -482,12 +496,73 @@
   }
 
   function preferredTradeType() {
+    const support = tradeSupport();
+    return ['apt', 'officetel', 'rh'].includes(support.preferred) ? support.preferred : 'all';
+  }
+
+  // 물건 용도를 여러 저장 소스(기본정보·선택 물건·매각기일 후보·저장 후보)에서 모아 판단한다.
+  // 단건 조회의 물건종별이 '부동산'처럼 뭉뚱그려져도 후보의 용도(예: 근린생활시설)가 있으면 함께 본다.
+  function usageText() {
+    const st = appState();
+    const raw = st?.raw || {};
+    const basic = raw.basic || {};
+    const parts = [basic['물건종별'], basic['물건종류'], basic['용도'], basic['물건명']];
+    const selected = raw.selectedItem || {};
+    parts.push(selected.usage, selected.dspslUsgNm);
+    if (Array.isArray(raw.items) && raw.selectedItemNo) {
+      const hit = raw.items.find((item) => clean(item?.itemNo) === clean(raw.selectedItemNo));
+      if (hit) parts.push(hit.usage, hit.dspslUsgNm);
+    }
+    const { court, caseNo, itemNo } = stateCaseIdentity();
+    const pickApi = window.__auctionPick;
+    const matches = (entry) => {
+      if (!entry || typeof entry !== 'object') return false;
+      if (pickApi?.sameCaseIdentity) return pickApi.sameCaseIdentity(entry, { court, caseNo, itemNo });
+      return clean(entry.caseNo) === caseNo && (!itemNo || !entry.itemNo || clean(entry.itemNo) === itemNo);
+    };
+    try {
+      const candidate = JSON.parse(sessionStorage.getItem(DATE_CANDIDATE_KEY) || 'null');
+      if (matches(candidate)) parts.push(candidate.usage);
+    } catch (_) {}
+    try {
+      const saved = JSON.parse(localStorage.getItem(SAVED_CANDIDATES_KEY) || '[]');
+      if (Array.isArray(saved)) saved.filter(matches).forEach((entry) => parts.push(entry.usage));
+    } catch (_) {}
+    try {
+      const stack = JSON.parse(sessionStorage.getItem(CANDIDATE_STACK_KEY) || '[]');
+      if (Array.isArray(stack)) stack.filter(matches).forEach((entry) => parts.push(entry.usage));
+    } catch (_) {}
+    return parts.map(clean).filter(Boolean).join(' ');
+  }
+
+  // 물건 용도별로 실거래 데이터와 검토 기준을 분리한다.
+  // apartment/officetel/villa/detached만 국토부 주택 실거래를 적용하고,
+  // 상업·근린·토지·공장에는 아파트 기준(연 300건·가격대 미스매치)을 절대 적용하지 않는다.
+  function tradeSupport() {
+    const text = usageText();
+    const joint = text.replace(/\s+/g, '');
     const basic = basicInfo();
-    const text = clean([basic['물건종별'], basic['물건명']].filter(Boolean).join(' '));
-    if (/오피스텔/.test(text)) return 'officetel';
-    if (/아파트/.test(text)) return 'apt';
-    if (/다세대|연립|빌라|단독|다가구|주택/.test(text)) return 'rh';
-    return 'all';
+    const usageLabel = clean(basic['물건종별']) || clean(basic['용도']) || clean(appState()?.raw?.selectedItem?.usage) || '해당 용도';
+    // window.__auctionPropertyTypes가 없는 환경(단위 테스트)에서도 같은 기준으로 분류한다.
+    let cls = window.__auctionPropertyTypes?.classify ? window.__auctionPropertyTypes.classify(text) : 'other';
+    if (cls === 'other') {
+      if (/아파트/.test(joint)) cls = 'apartment';
+      else if (/오피스텔/.test(joint)) cls = 'officetel';
+      else if (/다세대|빌라|연립|도시형생활주택|공동주택/.test(joint)) cls = 'villa';
+      else if (/단독|다가구|전원주택/.test(joint) || joint === '주택') cls = 'detached';
+      else if (/상가|근린|점포|판매|업무시설|사무실|숙박|생활시설/.test(joint)) cls = 'commercial';
+      else if (/토지|대지|전답|임야|과수원|도로|잡종지|목장용지|농지/.test(joint) || joint === '전' || joint === '답') cls = 'land';
+      else if (/공장|창고|산업|물류/.test(joint)) cls = 'industrial';
+    }
+    if (cls === 'apartment') return { supported: true, preferred: 'apt', category: 'apartment', label: '아파트', usageLabel };
+    if (cls === 'officetel') return { supported: true, preferred: 'officetel', category: 'officetel', label: '오피스텔', usageLabel };
+    if (cls === 'villa') return { supported: true, preferred: 'rh', category: 'villa', label: '연립·다세대', usageLabel };
+    if (cls === 'detached') return { supported: true, preferred: 'rh', category: 'detached', label: '단독·다가구', usageLabel };
+    if (cls === 'commercial' || cls === 'land' || cls === 'industrial') {
+      return { supported: false, preferred: 'unsupported', category: cls, label: usageLabel, usageLabel, reason: UNSUPPORTED_USAGE_HINTS[cls] };
+    }
+    if (/주거용건물/.test(joint)) return { supported: true, preferred: 'rh', category: 'villa', label: '주거용건물', usageLabel };
+    return { supported: null, preferred: 'unknown', category: 'other', label: '용도 미확인', usageLabel };
   }
 
   function pickActivitySummary(activity) {
@@ -706,10 +781,46 @@
   }
 
   function renderActivityPending() {
+    const support = tradeSupport();
+    if (support.supported === false) return renderActivityUnsupported(support);
     return `
       <section class="v2-activity-section">
         <h4>거래 활발도 · 주력 수요층</h4>
         <p class="v2-note">법정동 전체 최근 ${ACTIVITY_MONTHS}개월 국토부 실거래가를 모아 거래 활발도와 주력 가격대·전용면적대를 계산합니다.</p>
+      </section>
+    `;
+  }
+
+  function renderActivityUnsupported(support) {
+    return `
+      <section class="v2-activity-section" id="v2MolitActivityUnsupported">
+        <h4>거래 활발도 · 주력 수요층</h4>
+        <div class="v2-decision-strip warn">
+          <span>${esc(`${support.usageLabel} · 주택 실거래 기준 미지원`)}</span>
+          <strong>별도 확인 필요</strong>
+          <small>${esc(support.reason || '국토부 주택 실거래 데이터를 이 물건 용도에 적용하지 않습니다.')} 거래 활발도(연 300건 기준)·가격대/면적대 미스매치 판정도 산출하지 않습니다.</small>
+        </div>
+      </section>
+    `;
+  }
+
+  function renderUnsupportedTradeCard(support, location) {
+    return `
+      <section class="v2-result-card" id="${CARD_ID}" data-molit-unsupported="${esc(support.category)}">
+        <span class="v2-badge">실거래가 참고지표</span>
+        <h3>주택 실거래 데이터 미지원</h3>
+        <div class="v2-decision-strip warn">
+          <span>${esc(`${support.usageLabel} · 아파트·오피스텔·연립·다세대 기준 미지원`)}</span>
+          <strong>별도 확인 필요</strong>
+          <small>${esc(support.reason || '')} 국토부 주택 실거래 데이터를 이 물건에 적용해 거래량·가격 분포를 판단하지 않습니다.</small>
+        </div>
+        <div class="v2-grid compact">
+          ${info('물건 용도', support.usageLabel)}
+          ${info('지원 데이터', '아파트 · 오피스텔 · 연립·다세대')}
+          ${info('법정동코드', location?.bCode || '-')}
+        </div>
+        <p class="v2-note">상업·근린·토지·공장 물건의 시세는 상권·임대료·공시지가 등 별도 자료로 확인해야 합니다. (별도 확인 필요)</p>
+        <div class="v2-molit-activity-wrap" id="v2MolitActivity">${renderActivityUnsupported(support)}</div>
       </section>
     `;
   }
@@ -791,6 +902,8 @@
   }
 
   function renderActivity(data) {
+    const support = tradeSupport();
+    if (support.supported === false) return renderActivityUnsupported(support);
     const picked = pickActivitySummary(data);
     if (!picked) {
       return `
@@ -890,6 +1003,14 @@
     if (!lawdCd) return;
     const container = document.getElementById('v2MolitActivity');
     if (!container) return;
+    const support = tradeSupport();
+    if (support.supported === false) {
+      // 비주택 용도에는 국토부 주택 실거래 집계를 호출·표시하지 않는다.
+      lastActivity = null;
+      lastRenderedActivityKey = '';
+      if (!container.querySelector('#v2MolitActivityUnsupported')) container.innerHTML = renderActivityUnsupported(support);
+      return;
+    }
     const subject = activitySubjectParams(subjectContext());
     const cacheKey = activityCacheKey(lawdCd, subject);
     const cached = readActivityCache(cacheKey);
@@ -952,6 +1073,9 @@
     const stats = tradeStats(trades);
     const scope = tradeScope(result, trades);
     const comparison = auctionTradeComparison(stats, scope);
+    const searchOpts = optionsForLocation(location);
+    const nextMonths = Math.min(TRADE_SEARCH_MAX_MONTHS, Math.max(TRADE_SEARCH_DEFAULT_MONTHS, searchOpts.months) * 2);
+    const hasNameFilter = Boolean(clean(result.aptName));
     saveTradeResult({
       lawdCd: result.lawdCd,
       dealYmd: result.dealYmd,
@@ -983,13 +1107,20 @@
         <div class="v2-grid compact">
           ${info('LAWD_CD', result.lawdCd)}
           ${info('조회 계약월', result.dealYmd)}
-          ${info('단지명 필터', result.aptName || '미적용')}
+          ${info('조회 기간', `최근 ${searchOpts.months}개월`)}
+          ${info('단지명 필터', result.aptName || (searchOpts.ignoreName ? '해제됨(미적용)' : '미적용'))}
           ${info('표시 결과', `${trades.length}건`)}
           ${info('조회 상태', trades.length ? '거래 확인됨' : '조회 완료 · 거래 없음')}
           ${info('출처 / 조회 시점', `국토교통부 실거래가 · ${formatFetchedAt(result.fetchedAt)}`)}
           ${info('유형별 결과', renderTypeSummary(result.data?.tradeTypes), 'wide')}
         </div>
-        ${renderTradeRows(trades)}
+        ${trades.length ? '' : `
+          <div class="v2-cta-row" data-molit-empty-actions="1">
+            ${searchOpts.months < TRADE_SEARCH_MAX_MONTHS ? `<button type="button" class="v2-btn" data-molit-action="expand-period">기간 확대 (최근 ${nextMonths}개월)</button>` : '<span class="v2-note">최대 조회 기간(24개월)까지 확인했습니다.</span>'}
+            ${hasNameFilter ? '<button type="button" class="v2-secondary-btn" data-molit-action="clear-name-filter">단지명 필터 해제</button>' : '<span class="v2-note">단지명 필터는 이미 해제되어 있습니다.</span>'}
+          </div>
+        `}
+        ${renderTradeRows(trades, searchOpts.months)}
         <p class="v2-note">실거래가는 참고지표입니다. 수익 예측이나 적정가 확정값이 아닙니다. 동일 단지·동·층·전용면적, 계약해제 여부, 시점 차이를 별도 확인해야 합니다.</p>
         <div class="v2-molit-activity-wrap" id="v2MolitActivity">${renderActivityPending()}</div>
       </section>
@@ -997,6 +1128,38 @@
   }
 
   let lastInsertedHtml = '';
+
+  function optionsForLocation(location) {
+    const { caseKey } = stateCaseIdentity();
+    if (tradeSearchOptions.caseKey !== caseKey) {
+      tradeSearchOptions = { caseKey, months: TRADE_SEARCH_DEFAULT_MONTHS, ignoreName: false };
+    }
+    return tradeSearchOptions;
+  }
+
+  // 거래 표본 0건일 때 '기간 확대'·'단지명 필터 해제' 버튼이 실제로 다시 조회한다.
+  async function rerunTradeSearch(location, patch = {}) {
+    const opts = optionsForLocation(location);
+    Object.assign(opts, patch);
+    const key = `${appState()?.raw?.caseNo || 'unknown'}::${lawdCdFromLocation(location)}::${candidateName(location)}`;
+    pendingKey = '';
+    lastKey = '';
+    clearTradeResult();
+    insertAfterAnchor(renderLoading(location));
+    pendingKey = key;
+    try {
+      const result = await findRecentTrades(location, { months: opts.months, ignoreName: opts.ignoreName });
+      insertAfterAnchor(renderSuccess(result, location));
+      lastKey = key;
+      ensureActivity(location);
+    } catch (e) {
+      clearTradeResult();
+      insertAfterAnchor(renderError(e.message || String(e), location));
+      lastKey = key;
+    } finally {
+      if (pendingKey === key) pendingKey = '';
+    }
+  }
 
   function insertAfterAnchor(html) {
     const anchor = findAnchor();
@@ -1029,6 +1192,17 @@
       lastInsertedHtml = '';
       lastActivity = null;
       activityPendingKey = '';
+      return;
+    }
+
+    // 상업·근린·토지·공장 등 비주택 용도는 주택 실거래(아파트·오피스텔·연립·다세대)와 기준을 분리한다.
+    const support = tradeSupport();
+    if (support.supported === false) {
+      clearTradeResult();
+      lastKey = '';
+      lastActivity = null;
+      activityPendingKey = '';
+      insertAfterAnchor(renderUnsupportedTradeCard(support, loadLocation()));
       return;
     }
 
@@ -1117,6 +1291,21 @@
     }
   });
   document.addEventListener('click', (event) => {
+    const actionBtn = event.target?.closest?.('[data-molit-action]');
+    if (actionBtn) {
+      const location = loadLocation();
+      if (!location) return;
+      const action = actionBtn.dataset.molitAction;
+      if (action === 'expand-period') {
+        const opts = optionsForLocation(location);
+        rerunTradeSearch(location, { months: Math.min(TRADE_SEARCH_MAX_MONTHS, Math.max(TRADE_SEARCH_DEFAULT_MONTHS, opts.months) * 2) });
+        return;
+      }
+      if (action === 'clear-name-filter') {
+        rerunTradeSearch(location, { ignoreName: true });
+        return;
+      }
+    }
     const applyBtn = event.target?.closest?.('[data-molit-suggest="similar"]');
     if (!applyBtn) return;
     const sim = lastActivity?.similar;
@@ -1138,8 +1327,14 @@
   window.__auctionMolitActivity = {
     ACTIVITY_STORAGE_KEY,
     ACTIVITY_THRESHOLD,
+    TRADE_SEARCH_DEFAULT_MONTHS,
+    TRADE_SEARCH_MAX_MONTHS,
     evaluateMismatch,
     pickActivitySummary,
+    tradeSupport,
+    usageText,
+    renderActivityUnsupported,
+    renderUnsupportedTradeCard,
     formatKoreanMoney,
     formatCount,
     parseCaseYearHintLocal,

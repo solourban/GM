@@ -20,10 +20,18 @@
   ];
   const PRPT_DIV_LABELS = Object.fromEntries(PRPT_DIV_OPTIONS);
   const PAGINATION_HINT = '같은 소재지/물건이 몰릴 때는 시·도나 기간을 좁히거나 다음 페이지로 넘기세요.';
+  // API 키 설정 여부와 실제 API 정상 작동 여부를 분리해 보여 주기 위한 상태 저장 키.
+  const API_STATUS_KEY = 'auction-note:v2:onbid-api-status';
   const clean = (value) => String(value ?? '').replace(/\s+/g, ' ').trim();
   const onbidState = {
     config: null,
     status: 'idle',
+    // API 키 설정 여부(config.hasOnbid)와 별개로, 실제 호출 결과: unknown | ok | error
+    apiStatus: 'unknown',
+    apiHttpStatus: 0,
+    apiCheckedAt: '',
+    apiMessage: '',
+    lastQuery: null,
     error: '',
     items: [],
     totalCount: 0,
@@ -76,7 +84,89 @@
   }
 
   function statusPill(ok, readyLabel = '준비됨', failLabel = '설정 필요') {
-    return `<span class="v2-pill ${ok ? 'ok' : 'warn'}">${esc(ok ? readyLabel : failLabel)}</span>`;
+    return `<span class="v2-pill ${ok ? 'no' : 'unknown'}">${esc(ok ? readyLabel : failLabel)}</span>`;
+  }
+
+  // 키 설정 여부(설정됨/미설정)와 실제 API 작동 상태(정상/일시 오류/미확인)를 별도 배지로 보여 준다.
+  function keyStatusPill(ready) {
+    return `<span class="v2-pill ${ready ? 'no' : 'unknown'}" data-onbid-key-status="${ready ? 'set' : 'unset'}">${esc(ready ? '설정됨' : '미설정')}</span>`;
+  }
+
+  function apiStatusMeta(ready = Boolean(onbidState.config?.hasOnbid)) {
+    if (!ready) return { key: 'unknown', label: '미확인 (키 미설정)', tone: 'unknown', detail: 'ONBID_API_KEY를 설정하면 실제 호출 상태를 확인할 수 있습니다.' };
+    if (onbidState.apiStatus === 'ok') return { key: 'ok', label: '정상', tone: 'no', detail: '마지막 온비드 API 호출이 정상 응답했습니다.' };
+    if (onbidState.apiStatus === 'error') {
+      const status = Number(onbidState.apiHttpStatus) || 0;
+      const badGateway = status === 502 || status === 503 || status === 504 || /502|504|일시/.test(onbidState.apiMessage || '');
+      const label = badGateway ? `일시 오류 ${status || 502}` : (status ? `오류 HTTP ${status}` : '오류 (응답 없음)');
+      return {
+        key: 'error',
+        label,
+        tone: 'yes',
+        detail: badGateway
+          ? '키는 설정되어 있으나 온비드 목록 API가 일시 오류를 반환했습니다. 잠시 후 재시도하세요.'
+          : (clean(onbidState.apiMessage) || '온비드 API 호출이 실패했습니다. 잠시 후 재시도하세요.'),
+      };
+    }
+    return { key: 'unknown', label: '미확인 (아직 호출 전)', tone: 'unknown', detail: '아직 온비드 API를 호출하지 않아 실제 작동 여부를 확인하지 않았습니다.' };
+  }
+
+  function apiStatusPill(ready) {
+    const meta = apiStatusMeta(ready);
+    return `<span class="v2-pill ${meta.tone}" data-onbid-api-status="${meta.key}" data-onbid-api-http="${esc(String(onbidState.apiHttpStatus || ''))}">${esc(meta.label)}</span>`;
+  }
+
+  function formatCheckedAt(iso) {
+    const text = clean(iso);
+    if (!text) return '';
+    const d = new Date(text);
+    if (Number.isNaN(d.getTime())) return text;
+    return d.toLocaleString('ko-KR');
+  }
+
+  function loadApiStatus() {
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(API_STATUS_KEY) || 'null');
+      if (!saved || typeof saved !== 'object') return;
+      onbidState.apiStatus = ['ok', 'error'].includes(saved.apiStatus) ? saved.apiStatus : 'unknown';
+      onbidState.apiHttpStatus = Number(saved.apiHttpStatus) || 0;
+      onbidState.apiCheckedAt = clean(saved.apiCheckedAt);
+      onbidState.apiMessage = clean(saved.apiMessage).slice(0, 200);
+    } catch (_) {}
+  }
+
+  function saveApiStatus() {
+    try {
+      sessionStorage.setItem(API_STATUS_KEY, JSON.stringify({
+        apiStatus: onbidState.apiStatus,
+        apiHttpStatus: onbidState.apiHttpStatus,
+        apiCheckedAt: onbidState.apiCheckedAt,
+        apiMessage: onbidState.apiMessage,
+      }));
+    } catch (_) {}
+  }
+
+  function markApiStatus(ok, info = {}) {
+    onbidState.apiStatus = ok ? 'ok' : 'error';
+    onbidState.apiHttpStatus = ok ? 200 : (Number(info.httpStatus) || 0);
+    onbidState.apiCheckedAt = new Date().toISOString();
+    onbidState.apiMessage = ok ? '' : clean(info.message || '').slice(0, 200);
+    saveApiStatus();
+  }
+
+  function renderApiErrorNotice() {
+    if (!onbidState.config?.hasOnbid) return '';
+    const meta = apiStatusMeta(true);
+    if (meta.key !== 'error') return '';
+    return `
+      <div class="v2-onbid-api-alert" data-onbid-api-alert="error" role="alert">
+        <strong>키 설정은 됐지만 온비드 API가 지금 정상 작동하지 않습니다 (${esc(meta.label)})</strong>
+        <p>${esc(meta.detail)}${onbidState.apiCheckedAt ? ` · 마지막 확인 ${esc(formatCheckedAt(onbidState.apiCheckedAt))}` : ''}</p>
+        <div class="v2-cta-row">
+          <button type="button" class="v2-btn" data-onbid-action="retry">재시도</button>
+        </div>
+      </div>
+    `;
   }
 
   function itemValue(item, keys) {
@@ -413,6 +503,7 @@
     onbidState.prptDivCd = filters.prptDivCd;
     onbidState.numOfRows = numOfRows;
     onbidState.pageNo = pageNo;
+    onbidState.lastQuery = { filters: { ...filters }, pageNo, numOfRows };
     onbidState.status = 'loading';
     onbidState.error = '';
     onbidState.items = [];
@@ -436,6 +527,7 @@
       if (!res.ok || data.ok === false) {
         const apiError = new Error(data.error || '온비드 공매 물건 조회에 실패했습니다.');
         apiError.upstream = data.upstream || null;
+        apiError.httpStatus = res.status;
         throw apiError;
       }
       const items = Array.isArray(data.items) ? data.items : [];
@@ -449,10 +541,15 @@
       onbidState.filteredOutCount = Number(data.filteredOutCount ?? 0);
       onbidState.requestId = clean(data.requestId || '');
       onbidState.diagnostic = data.diagnostic || null;
+      markApiStatus(true);
     } catch (error) {
       onbidState.status = 'error';
       onbidState.error = clean(error.message || String(error));
       onbidState.upstream = error.upstream || null;
+      markApiStatus(false, {
+        httpStatus: Number(error.httpStatus || error.upstream?.status) || 0,
+        message: error.message || String(error),
+      });
     }
     renderIntoDom();
   }
@@ -497,6 +594,22 @@
     renderIntoDom();
   }
 
+  // 실패 시 마지막 검색 조건 그대로 한 번 더 호출한다.
+  function retrySearch() {
+    if (!onbidState.config?.hasOnbid) {
+      onbidState.status = 'error';
+      onbidState.error = 'ONBID_API_KEY 설정 후 검색할 수 있습니다.';
+      renderIntoDom();
+      return Promise.resolve();
+    }
+    const last = onbidState.lastQuery;
+    if (last) {
+      onbidState.filters = { ...last.filters };
+      return runSearch({ useStored: true, resetPage: false, pageNo: last.pageNo });
+    }
+    return runSearch();
+  }
+
   function runSampleSearch() {
     resetSearchState({ lctnSdnm: '서울', keyword: '아파트' });
     runSearch();
@@ -536,14 +649,15 @@
       );
     }
     if (onbidState.status === 'error') {
+      const meta = apiStatusMeta(Boolean(onbidState.config?.hasOnbid));
       return renderResultState(
         'error',
         onbidState.error || '온비드 조회에 실패했습니다.',
-        '조건을 줄이거나 ONBID_API_KEY 설정 상태를 확인하세요.',
+        `${meta.detail} 조건을 줄이거나 ONBID_API_KEY 설정 상태를 확인하세요.`,
         {
           label: '조회 실패',
-          extra: `${renderUpstreamDiagnostic(onbidState.upstream)}${renderFailureChecklist('search')}<p class="v2-note">현재 조건: ${esc(filterSummary())}</p>`,
-          actions: '<button class="v2-secondary-btn" data-onbid-action="search">다시 조회</button><button class="v2-secondary-btn" data-onbid-action="clear-filters">조건 초기화</button>',
+          extra: `<p class="v2-note" data-onbid-failure-status>키 설정: ${esc(onbidState.config?.hasOnbid ? '설정됨' : '미설정')} · API 상태: ${esc(meta.label)}${onbidState.apiCheckedAt ? ` · 마지막 확인 ${esc(formatCheckedAt(onbidState.apiCheckedAt))}` : ''}</p>${renderUpstreamDiagnostic(onbidState.upstream)}${renderFailureChecklist('search')}<p class="v2-note">현재 조건: ${esc(filterSummary())}</p>`,
+          actions: '<button class="v2-btn" data-onbid-action="retry">재시도</button><button class="v2-secondary-btn" data-onbid-action="search">조건 다시 조회</button><button class="v2-secondary-btn" data-onbid-action="clear-filters">조건 초기화</button>',
         }
       );
     }
@@ -679,7 +793,7 @@
   function renderPanel() {
     const config = onbidState.config || {};
     const ready = Boolean(config.hasOnbid);
-    const requestId = clean(config.requestId || '');
+    const requestId = clean(config.requestId || onbidState.requestId || '');
     return `
       <section class="v2-panel ${state()?.activeTab === TAB ? 'active' : ''}" data-panel="${TAB}" id="${PANEL_ID}">
         <div class="v2-card">
@@ -689,10 +803,12 @@
             <p>지역·키워드·입찰기간으로 공매 물건을 찾습니다.</p>
           </div>
           <div class="v2-onbid-status" aria-label="온비드 연동 상태">
-            <span><b>API</b>${statusPill(ready)}</span>
-            <span><b>데이터</b>경매와 분리</span>
+            <span><b>키 설정</b>${keyStatusPill(ready)}</span>
+            <span><b>API 상태</b>${apiStatusPill(ready)}</span>
+            <span><b>마지막 확인</b>${esc(formatCheckedAt(onbidState.apiCheckedAt) || '-')}</span>
             <span><b>요청ID</b>${esc(requestId || '-')}</span>
           </div>
+          ${renderApiErrorNotice()}
           <div class="v2-step-section v2-onbid-search">
             <h4>검색 조건</h4>
             <div class="v2-input-grid">
@@ -758,11 +874,16 @@
   }
 
   function boot() {
+    loadApiStatus();
     scheduleSync();
     document.addEventListener('click', (event) => {
       const onbidAction = event.target.closest('[data-onbid-action]');
       if (onbidAction?.dataset.onbidAction === 'search') {
         runSearch();
+        return;
+      }
+      if (onbidAction?.dataset.onbidAction === 'retry') {
+        retrySearch();
         return;
       }
       if (onbidAction?.dataset.onbidAction === 'sample-search') {
@@ -810,8 +931,14 @@
     resetSearchState,
     goToPage,
     runSearch,
-    renderResults,
+    retrySearch,
+    apiStatusMeta,
+    keyStatusPill,
+    apiStatusPill,
+    markApiStatus,
+    loadApiStatus,
     renderPanel,
+    renderResults,
   };
 
   document.addEventListener('DOMContentLoaded', boot);
