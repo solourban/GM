@@ -52,9 +52,16 @@ function samplePayload(overrides = {}) {
           adongEmdNm: '우동',
           rprsLtnoAddr: '123-4',
           bldNm: 'A빌딩',
-          lclDspslGdsLstUsgCd: '20000',
-          mclDspslGdsLstUsgCd: '20104',
           dspslObjctSeq: 1,
+        },
+        {
+          adongSdNm: '부산광역시',
+          adongSggNm: '해운대구',
+          adongEmdNm: '우동',
+          rprsLtnoAddr: '123-4',
+          bldNm: 'A빌딩',
+          bldDtlDts: '2층 202호',
+          dspslObjctSeq: 2,
         },
       ],
       dlt_dspslGdsDspslObjctLst: [
@@ -156,14 +163,17 @@ async function run(name, fn) {
       return jsonResponse({ status: 200, data: {} });
     };
 
-    const result = await crawler.fetchCase({ saYear: '2025', saSer: '12345', jiwonNm: '부산지방법원 동부지원' });
+    const result = await crawler.fetchCase({ saYear: '2025', saSer: '12345', jiwonNm: '부산지방법원 동부지원', itemNo: '2' });
     assert.strictEqual(result.status, 'ok');
+    assert.strictEqual(result.selectedItemNo, '2');
+    assert.strictEqual(result.itemCount, 2);
+    assert.strictEqual(result.basic['물건번호'], '2');
     assert.strictEqual(result.basic['사건번호'], '2025타경12345');
     assert.match(result.basic['법원'], /부산지방법원/);
     assert.strictEqual(result.basic['감정평가액'], '200,000,000원');
-    assert.strictEqual(result.basic['최저매각가격'], '64,000,000원', '가장 최근 회차의 최저매각가격을 사용한다');
+    assert.strictEqual(result.basic['최저매각가격'], '64,000,000원', '선택한 물건(2번)의 최저매각가격을 사용한다');
     assert.strictEqual(result.basic['매각기일'], '2026.02.01');
-    assert.strictEqual(result.basic['유찰횟수'], '2회');
+    assert.strictEqual(result.basic['유찰횟수'], '3회');
     assert.strictEqual(result.basic['입찰보증금률'], '10%');
     assert.strictEqual(result.basic['배당요구종기'], '2025.06.01', 'userLstprdYmd를 우선 사용한다');
     assert.match(result.basic['소재지'], /부산광역시 해운대구 우동 123-4 A빌딩/);
@@ -172,6 +182,24 @@ async function run(name, fn) {
     assert.strictEqual(result.schedule.length, 2, '사건내역 기일과 기일 API 결과를 중복 없이 합친다');
     assert.deepStrictEqual(result.schedule.map((row) => row[0]).sort(), ['2026.01.01', '2026.02.01']);
     assert.match(result.elapsed, /^\d+ms$/);
+  });
+
+  await run('다물건 사건은 물건번호를 선택하기 전까지 임의 물건을 고르지 않는다', async () => {
+    global.fetch = async (url) => {
+      if (String(url).includes('/pgj/index.on')) return warmupResponse();
+      if (String(url).includes('selectAuctnCsSrchRslt.on')) return jsonResponse(samplePayload());
+      return jsonResponse({ status: 200, data: {} });
+    };
+    const result = await crawler.fetchCase({ saYear: '2025', saSer: '12345', jiwonNm: '부산지방법원 동부지원' });
+    assert.strictEqual(result.status, 'ok');
+    assert.strictEqual(result.itemSelectionRequired, true);
+    assert.strictEqual(result.itemCount, 2);
+    assert.strictEqual(result.selectedItemNo, '');
+    assert.strictEqual(result.basic['감정평가액'], undefined, '물건번호 미선택 시 물건 금액을 단정하지 않는다');
+    assert.strictEqual(result.items.length, 2);
+    assert.strictEqual(result.items[0].itemNo, '1');
+    assert.strictEqual(result.items[0].appraisalAmount, 200000000);
+    assert.strictEqual(result.items[1].failCount, 3);
   });
 
   await run('data가 없거나 필드가 깨진 응답도 예외 없이 사유 코드로 처리한다', async () => {

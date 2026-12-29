@@ -55,6 +55,8 @@
     const basic = raw.basic || {};
     return {
       caseNo: clean(raw.caseNo || basic['사건번호']),
+      itemNo: clean(raw.selectedItemNo || basic['물건번호']),
+      itemSelectionRequired: Boolean(raw.itemSelectionRequired),
       saleDate: clean(basic['매각기일']),
       usage: clean(basic['물건종별']),
       minBid: clean(basic['최저매각가격']),
@@ -70,6 +72,13 @@
     const issues = [];
     if (compact(candidate.caseNo) && compact(fetched.caseNo) && compact(candidate.caseNo) !== compact(fetched.caseNo)) {
       issues.push('사건번호가 다릅니다.');
+    }
+    const candidateItem = clean(candidate.itemNo);
+    const fetchedItem = clean(fetched.itemNo);
+    if (candidateItem && fetchedItem && candidateItem !== fetchedItem) {
+      issues.push(`물건번호가 다릅니다. 후보 ${candidateItem}번 / 조회 ${fetchedItem}번`);
+    } else if (candidateItem && !fetchedItem && fetched.itemSelectionRequired) {
+      issues.push(`다물건 사건입니다. 후보는 물건번호 ${candidateItem}번이며, 조회 결과에서 물건번호를 선택해야 합니다.`);
     }
 
     const candidateMinBid = moneyNumber(candidate.minBid);
@@ -100,25 +109,30 @@
 
     return {
       level: 'ok',
-      title: '선택 후보와 조회 결과가 대체로 일치',
-      text: '사건번호와 주요 금액 정보가 선택 후보와 조회 결과 기준으로 일치합니다.',
+      title: '선택 후보와 조회 결과가 같은 물건으로 확인됨',
+      text: candidateItem && fetchedItem
+        ? `사건번호·물건번호(${fetchedItem}번)와 주요 금액이 선택 후보와 조회 결과에서 일치합니다.`
+        : '사건번호와 주요 금액 정보가 선택 후보와 조회 결과 기준으로 일치합니다. (물건번호 확인은 기본정보 카드에서 재확인)',
     };
   }
 
   function saveCandidateFromButton(button) {
     const court = clean(button.dataset.dateSearchCourt || '');
+    const address = clean(button.dataset.dateSearchAddress || '');
     const row = button.closest('tr');
     let candidate;
     if (row) {
       const cells = Array.from(row.children).map((cell) => clean(cell.textContent));
       candidate = {
         caseNo: clean(button.dataset.dateSearchCase || cells[2]),
+        itemNo: clean(button.dataset.dateSearchItem || ''),
         court,
+        address,
         saleDate: cells[3] || '',
         usage: cells[4] || '',
         minBid: cells[5] || '',
         appraisal: cells[6] || '',
-        discount: cells[7] || '',
+        rateDiscount: cells[7] || '',
         failCount: cells[8] || '',
         reason: cells[9] || '',
         savedAt: new Date().toISOString(),
@@ -130,13 +144,16 @@
       const grid = Array.from(card.querySelectorAll('.v2-date-item-grid b')).map((el) => clean(el.textContent));
       candidate = {
         caseNo: clean(button.dataset.dateSearchCase || card.querySelector('h4')?.textContent || ''),
+        itemNo: clean(button.dataset.dateSearchItem || ''),
         court,
+        address,
         saleDate: clean(card.querySelector('.v2-date-item-head strong')?.textContent || ''),
         usage: grid[0] || '',
         minBid: grid[1] || '',
         appraisal: grid[2] || '',
-        discount: grid[3] || '',
-        failCount: '',
+        minBidRate: grid[3] || '',
+        discount: grid[4] || '',
+        failCount: clean(grid[5] || '').replace(/[^0-9]/g, ''),
         reason: clean(card.querySelector('.v2-date-item-reasons')?.textContent || ''),
         savedAt: new Date().toISOString(),
         source: '매각기일 추천',
@@ -237,12 +254,13 @@
         <div class="v2-result-head">
           <div>
             <span class="v2-badge">${esc(label)}</span>
-            <h3>${esc(candidate.caseNo || '사건번호 미확인')}</h3>
+            <h3>${esc(candidate.caseNo || '사건번호 미확인')}${candidate.itemNo ? ` · 물건번호 ${esc(candidate.itemNo)}` : ''}</h3>
             <p class="v2-note">${esc(sourceGuide(candidate))}</p>
           </div>
           <button type="button" class="v2-small-btn" id="v2ClearDateSourceBtn">안내 지우기</button>
         </div>
         <div class="v2-grid four">
+          <div class="v2-info"><div class="k">물건번호</div><div class="v">${esc(candidate.itemNo ? `${candidate.itemNo}번` : '-')}</div></div>
           <div class="v2-info"><div class="k">출처</div><div class="v">${esc(label)}</div></div>
           <div class="v2-info"><div class="k">매각기일</div><div class="v">${esc(candidate.saleDate || '-')}</div></div>
           <div class="v2-info"><div class="k">용도</div><div class="v">${esc(candidate.usage || '-')}</div></div>
@@ -251,7 +269,7 @@
           ${renderComparison(candidate)}
           ${renderMemo(candidate)}
         </div>
-        <p class="v2-note">유찰 ${esc(candidate.failCount || '-')} · 할인율 ${esc(candidate.discount || '-')} · ${esc(candidate.reason || '후보 사유 없음')}</p>
+        <p class="v2-note">유찰 ${esc(candidate.failCount || '-')} · ${esc(candidate.rateDiscount || (candidate.discount ? `할인율 ${candidate.discount}` : ''))}${candidate.minBidRate ? ` · 최저가율 ${candidate.minBidRate}` : ''} · ${esc(candidate.reason || '후보 사유 없음')}</p>
       </section>
     `;
   }

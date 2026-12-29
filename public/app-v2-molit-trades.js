@@ -64,9 +64,12 @@
         data: {
           count: Number(cached.count || 0),
           rawCount: Number(cached.rawCount || 0),
+          lookupStatus: clean(cached.lookupStatus || 'found'),
           tradeTypes: Array.isArray(cached.tradeTypes) ? cached.tradeTypes : [],
           trades: Array.isArray(cached.trades) ? cached.trades : [],
         },
+        lookupStatus: clean(cached.lookupStatus || 'found'),
+        fetchedAt: clean(cached.fetchedAt || cached.savedAt || ''),
       };
     } catch (_) {
       return null;
@@ -111,19 +114,26 @@
     const aptName = candidateName(location);
     const months = monthCandidates(6);
     const attempts = [];
+    let successCount = 0;
+    let lastError = null;
 
     for (const dealYmd of months) {
       try {
         const data = await fetchTrades({ lawdCd, dealYmd, aptName });
+        successCount += 1;
         attempts.push({ dealYmd, ok: true, count: Number(data.count || 0), rawCount: Number(data.rawCount || 0) });
-        if (Number(data.count || 0) > 0) return { data, lawdCd, dealYmd, aptName, attempts };
+        if (Number(data.count || 0) > 0) return { data: { ...data, lookupStatus: 'found' }, lawdCd, dealYmd, aptName, attempts, lookupStatus: 'found', fetchedAt: new Date().toISOString() };
       } catch (e) {
+        lastError = e;
         attempts.push({ dealYmd, ok: false, error: e.message || String(e) });
         if (/환경변수|API/.test(e.message || '')) throw e;
       }
     }
 
-    return { data: { ok: true, count: 0, trades: [], tradeTypes: [], errors: [] }, lawdCd, dealYmd: months[0], aptName, attempts };
+    if (!successCount) {
+      throw new Error(`최근 ${months.length}개월 실거래가 조회가 모두 실패해 거래 없음으로 확인하지 못했습니다(미확인). ${lastError?.message || ''}`.trim());
+    }
+    return { data: { ok: true, count: 0, trades: [], tradeTypes: [], errors: [], lookupStatus: 'empty' }, lawdCd, dealYmd: months[0], aptName, attempts, lookupStatus: 'empty', fetchedAt: new Date().toISOString() };
   }
 
   function findAnchor() {
@@ -179,13 +189,25 @@
     const hasExactFilter = Boolean(aptName && aptName !== '-' && aptName !== '미적용');
     const veryBroad = count >= 80 || rawCount >= 80;
 
-    if (!count) return {
-      level: 'none',
-      label: '표본 없음',
-      priceComparable: false,
-      judgment: '최근 조회 범위에서 표시 가능한 거래가 없어 단지명 필터 해제 또는 계약월 확대가 필요합니다.',
-      comparison: '실거래 표본이 없어 가격 참고 메모를 만들지 않습니다.',
-    };
+    if (!count) {
+      const lookupStatus = clean(result?.lookupStatus || result?.data?.lookupStatus);
+      if (lookupStatus === 'empty') {
+        return {
+          level: 'none',
+          label: '거래 없음(조회 완료)',
+          priceComparable: false,
+          judgment: '최근 6개월 계약월을 모두 조회했으나 표시 가능한 거래가 없습니다. 단지명 필터 해제 또는 기간 확대가 필요합니다.',
+          comparison: '조회는 완료됐고 거래가 없으므로 가격 참고 메모를 만들지 않습니다.',
+        };
+      }
+      return {
+        level: 'unknown',
+        label: '실거래가 미확인',
+        priceComparable: false,
+        judgment: '실거래가 조회 결과가 없어 거래 없음으로 단정할 수 없습니다(미확인).',
+        comparison: '실거래가 미확인 상태로 가격 참고 메모를 만들지 않습니다.',
+      };
+    }
 
     if (hasExactFilter && !veryBroad) return {
       level: 'specific',
@@ -384,7 +406,9 @@
     const basic = raw.basic || {};
     const court = clean(report.court || raw.court || '');
     const caseNo = clean(report.case || report.caseNo || raw.caseNo || basic['사건번호'] || '');
-    return { court, caseNo, caseKey: [court, caseNo].filter(Boolean).join(':') || 'unknown' };
+    const itemNo = clean(report.itemNo || raw.selectedItemNo || basic['물건번호'] || '').replace(/[^0-9]/g, '');
+    const base = [court, caseNo].filter(Boolean).join(':') || 'unknown';
+    return { court, caseNo, itemNo, caseKey: itemNo ? `${base}#${itemNo}` : base };
   }
 
   function loadBidPlanValues() {
@@ -912,6 +936,13 @@
     }
   }
 
+  function formatFetchedAt(iso) {
+    if (!iso) return '조회 시점 미기록';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return clean(iso);
+    return d.toLocaleString('ko-KR');
+  }
+
   function renderSuccess(result, location) {
     const trades = Array.isArray(result.data?.trades) ? result.data.trades : [];
     const stats = tradeStats(trades);
@@ -924,6 +955,8 @@
       location,
       count: Number(result.data?.count || 0),
       rawCount: Number(result.data?.rawCount || 0),
+      lookupStatus: result.lookupStatus || result.data?.lookupStatus || 'found',
+      fetchedAt: result.fetchedAt || new Date().toISOString(),
       tradeTypes: result.data?.tradeTypes || [],
       stats,
       comparison,
@@ -948,6 +981,8 @@
           ${info('조회 계약월', result.dealYmd)}
           ${info('단지명 필터', result.aptName || '미적용')}
           ${info('표시 결과', `${trades.length}건`)}
+          ${info('조회 상태', trades.length ? '거래 확인됨' : '조회 완료 · 거래 없음')}
+          ${info('출처 / 조회 시점', `국토교통부 실거래가 · ${formatFetchedAt(result.fetchedAt)}`)}
           ${info('유형별 결과', renderTypeSummary(result.data?.tradeTypes), 'wide')}
         </div>
         ${renderTradeRows(trades)}
