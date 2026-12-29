@@ -15,6 +15,8 @@ function formatManwon(value) {
   return Number(value).toLocaleString('en-US');
 }
 
+const DONG_NAMES = ['모의동A', '모의동B', '모의동C'];
+
 function generateTrades() {
   const trades = [];
   MONTHS.forEach((ymd, monthIndex) => {
@@ -26,6 +28,7 @@ function generateTrades() {
         trades.push({
           tradeType: type,
           aptName: cfg.name,
+          umdNm: DONG_NAMES[(monthIndex + i) % DONG_NAMES.length],
           dealAmount: formatManwon(price),
           dealYear: ymd.slice(0, 4),
           dealMonth: String(Number(ymd.slice(4, 6))),
@@ -33,22 +36,26 @@ function generateTrades() {
           area: String(area),
           floor: String((i % 5) + 1),
           buildYear: '2016',
+          dealingGbn: i % 4 === 0 ? '직거래' : '중개거래',
+          cdealType: '',
+          cdealDay: '',
         });
       }
     });
   });
   // 극단값(이상치): 가격·면적이 주 분포에서 크게 벗어난 거래
-  trades.push({ tradeType: 'rh', aptName: '모의빌라', dealAmount: '820', dealYear: '2026', dealMonth: '7', dealDay: '03', area: '12.5', floor: '1', buildYear: '1998' });
-  trades.push({ tradeType: 'rh', aptName: '모의빌라', dealAmount: '110,000', dealYear: '2026', dealMonth: '7', dealDay: '04', area: '118.0', floor: '5', buildYear: '2019' });
-  trades.push({ tradeType: 'apt', aptName: '모의아파트', dealAmount: '300,000', dealYear: '2026', dealMonth: '8', dealDay: '11', area: '201.2', floor: '21', buildYear: '2010' });
+  trades.push({ tradeType: 'rh', aptName: '모의빌라', umdNm: '모의동A', dealAmount: '820', dealYear: '2026', dealMonth: '7', dealDay: '03', area: '12.5', floor: '1', buildYear: '1998', dealingGbn: '중개거래', cdealType: '', cdealDay: '' });
+  trades.push({ tradeType: 'rh', aptName: '모의빌라', umdNm: '모의동B', dealAmount: '110,000', dealYear: '2026', dealMonth: '7', dealDay: '04', area: '118.0', floor: '5', buildYear: '2019', dealingGbn: '직거래', cdealType: '', cdealDay: '' });
+  trades.push({ tradeType: 'apt', aptName: '모의아파트', umdNm: '모의동C', dealAmount: '300,000', dealYear: '2026', dealMonth: '8', dealDay: '11', area: '201.2', floor: '21', buildYear: '2010', dealingGbn: '중개거래', cdealType: '', cdealDay: '' });
   return trades;
 }
 
 function xmlFor(trade) {
   const cfg = TYPE_CONFIG[trade.tradeType] || TYPE_CONFIG.rh;
-  return `<item><${cfg.nameTag}>${trade.aptName}</${cfg.nameTag}><dealAmount>${trade.dealAmount}</dealAmount>`
+  return `<item><${cfg.nameTag}>${trade.aptName}</${cfg.nameTag}><umdNm>${trade.umdNm || ''}</umdNm><dealAmount>${trade.dealAmount}</dealAmount>`
     + `<dealYear>${trade.dealYear}</dealYear><dealMonth>${trade.dealMonth}</dealMonth><dealDay>${trade.dealDay}</dealDay>`
-    + `<excluUseAr>${trade.area}</excluUseAr><floor>${trade.floor}</floor><buildYear>${trade.buildYear}</buildYear></item>`;
+    + `<excluUseAr>${trade.area}</excluUseAr><floor>${trade.floor}</floor><buildYear>${trade.buildYear}</buildYear>`
+    + `<dealingGbn>${trade.dealingGbn || ''}</dealingGbn><cdealType>${trade.cdealType || ''}</cdealType><cdealDay>${trade.cdealDay || ''}</cdealDay></item>`;
 }
 
 function typeFromUrl(target) {
@@ -81,4 +88,4 @@ if (typeof global !== 'undefined' && !global.__mockMolitActivityInstalled) {
   };
 }
 
-module.exports = { END_YMD, MONTHS, generateTrades, typeFromUrl, xmlFor };
+module.exports = { END_YMD, MONTHS, DONG_NAMES, generateTrades, typeFromUrl, xmlFor };

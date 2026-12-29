@@ -71,7 +71,9 @@ const mainPlanInput = {
 };
 const snapshot = api.computePlan(mainPlanInput, report);
 
-assert.strictEqual(snapshot.bidDeposit, 52000000, 'bid deposit should follow report rate');
+assert.strictEqual(snapshot.bidDeposit, 50000000, 'bid deposit should be based on the minimum sale price (500,000,000 × 10%), not the planned bid');
+assert.strictEqual(snapshot.bidDepositBasis, 500000000, 'bid deposit basis should be the minimum sale price');
+assert.strictEqual(snapshot.bidDepositBasisSource, '최저매각가격 기준');
 assert.strictEqual(snapshot.acquisitionTax, 5720000, 'acquisition tax should use editable tax rate');
 assert.strictEqual(snapshot.appraisalLoanCap, 420000000, 'appraisal loan cap should use appraised value and appraisal loan rate');
 assert.strictEqual(snapshot.bidLoanCap, 416000000, 'bid loan cap should use planned bid and bid loan rate');

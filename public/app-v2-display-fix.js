@@ -309,8 +309,12 @@
     const bidDepositRate = numberValue(report.basic?.['입찰보증금률']) || 10;
     const inheritedTotal = numberValue(report.inherited?.total);
     const upper = numberValue(report.bidRec?.upper) || minBid;
-    const minBidDeposit = Math.round(minBid * bidDepositRate / 100);
-    const upperBidDeposit = Math.round(upper * bidDepositRate / 100);
+    // 법원 입찰보증금은 입찰가와 무관하게 최저매각가격 × 보증금률로 산정한다.
+    // 최저매각가격이 없는 예외에서만 검토 상한가를 기준가로 쓰고 표기로 남긴다.
+    const depositBasis = minBid > 0 ? minBid : upper;
+    const depositBasisLabel = minBid > 0 ? '최저매각가격 기준' : '최저매각가격 없음 — 검토 상한가 기준';
+    const minBidDeposit = Math.round(depositBasis * bidDepositRate / 100);
+    const bidDeposit = minBidDeposit;
     const minTotal = minBid + inheritedTotal;
     const upperTotal = upper + inheritedTotal;
     const cashMessage = fundingMessage(report, minTotal, upperTotal);
@@ -332,8 +336,8 @@
       bidDepositRate,
       inheritedTotal,
       upper,
-      minBidDeposit,
-      upperBidDeposit,
+      depositBasis,
+      bidDeposit,
       minTotal,
       upperTotal,
       cashMessage,
@@ -343,13 +347,14 @@
       <p class="v2-note">현재 입력값 기준의 단순 추정입니다. 대출 가능액, 잔금기한, 세금, 수리·명도비는 별도로 확인해야 합니다.</p>
       ${decisionStrip('자금 체크', cashMessage, cashTone)}
       <div class="v2-grid four">
-        <div class="v2-info-box"><span>최저가 보증금</span><strong>${esc(money(minBidDeposit))}</strong></div>
+        <div class="v2-info-box"><span>입찰보증금(최저가 기준)</span><strong>${esc(money(bidDeposit))}</strong></div>
+        <div class="v2-info-box"><span>보증금 기준가</span><strong>${esc(money(depositBasis))}</strong></div>
         <div class="v2-info-box"><span>최저가+인수</span><strong>${esc(money(minTotal))}</strong></div>
-        <div class="v2-info-box"><span>상한가 보증금</span><strong>${esc(money(upperBidDeposit))}</strong></div>
         <div class="v2-info-box"><span>상한가+인수</span><strong>${esc(money(upperTotal))}</strong></div>
       </div>
       <ul class="v2-list">
         <li>${esc(`입찰보증금률은 현재 ${bidDepositRate}% 기준으로 계산했습니다.`)}</li>
+        <li>${esc(`입찰보증금은 입찰가와 무관하게 ${depositBasisLabel}으로 계산합니다.`)}</li>
         <li>잔금, 취득세, 법무비, 미납관리비, 명도비는 별도 예비비로 분리해서 보세요.</li>
       </ul>
     `);

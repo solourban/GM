@@ -66,13 +66,16 @@
       lines.push(`- 건물분 부가가치세(추정): ${money(snapshot.buildingVat)}`);
     }
     if (snapshot.plannedBid) {
-      lines.push(`- 입찰보증금: ${money(snapshot.bidDeposit)}`);
+      const depositBasis = snapshot.bidDepositBasisSource || (Number(snapshot.minBid) > 0 ? '최저매각가격 기준' : '입찰 예정가 기준(최저가 없음)');
+      lines.push(`- 입찰보증금(${depositBasis}, ${Number(snapshot.bidDepositRate) || 10}%): ${money(snapshot.bidDeposit)}`);
       lines.push(`- 입찰가+인수 포함 부담: ${money(snapshot.totalBurden)}`);
       if (snapshot.totalAcquisitionCost) lines.push(`- 총 취득비용: ${money(snapshot.totalAcquisitionCost)}`);
       if (snapshot.loanAmount) lines.push(`- 대출 반영액: ${money(snapshot.loanAmount)}`);
       lines.push(`- 필요 현금: ${money(snapshot.requiredCash)}`);
       if (snapshot.expectedSalePrice) lines.push(`- 세후수익: ${signedWon(snapshot.afterTaxProfit)}`);
+      if (snapshot.expectedSalePrice && snapshot.profitGrade) lines.push(`- 수익 등급: ${clean(snapshot.profitGrade.label)} (${clean(snapshot.profitGrade.range)})`);
       if (snapshot.expectedSalePrice && snapshot.requiredCash) lines.push(`- 수익률: ${ratio(snapshot.roi)}`);
+      if (snapshot.hasOtherIncome) lines.push(`- 기타소득 합산과세 증분: ${money(snapshot.incomeTaxIncrement)} (합산 ${money(snapshot.combinedIncomeTax)} − 단독 ${money(snapshot.otherIncomeTax)})`);
       if (snapshot.message) lines.push(`- 판단: ${clean(snapshot.message)}`);
     }
     return lines;

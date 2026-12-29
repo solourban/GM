@@ -8,6 +8,42 @@
   const BUILDING_VAT_RATE = 10;
   const DEFAULT_BUILDING_RATIO = '40';
   const SIMULATOR_SECTIONS = 5;
+  // 주택 전용 85㎡ 초과 취득 시 농어촌특별세 0.2%(취득세 과세표준 기준).
+  const RURAL_TAX_THRESHOLD_AREA = 85;
+  const RURAL_TAX_RATE = 0.2;
+
+  // 수익 등급 배지 4단계: >3,000만 우수 / 1,500~2,999만 양호 / 1,500만 미만 애매 / ≤0 적자
+  const PROFIT_GRADE_THRESHOLDS = Object.freeze({ excellent: 30_000_000, good: 15_000_000 });
+
+  // 물건유형별 목표 수익률 프리셋(아파트 20% · 빌라·다세대 40%)
+  const ROI_PRESETS = Object.freeze([
+    { key: 'apt', label: '아파트 20%', value: '20' },
+    { key: 'villa', label: '빌라·다세대 40%', value: '40' },
+  ]);
+
+  // 부대비용 기본 프리셋(인지대 15만 · 채권할인 30만 · 법무사 50만 · 수리비 200만 · 이사비 전용평수×10만)
+  const COST_PRESET = Object.freeze({
+    stampDuty: 150_000,
+    bondDiscount: 300_000,
+    legalFee: 500_000,
+    repairCost: 2_000_000,
+    movingCostPerPyeong: 100_000,
+  });
+
+  // src/analyzer.js SMALL_TENANT_SCHEDULE 최신(2023.2.21. 시행, 대통령령 제33254호)의 최우선변제금과 동기화.
+  // 권리분석 결과(report.smallTenantCriteria)가 있으면 그 값을 먼저 쓰고, 없을 때만 이 표를 폴백으로 쓴다.
+  const LATEST_SMALL_TENANT_PRIORITY = Object.freeze({
+    seoul: 55_000_000,
+    overcrowded: 48_000_000,
+    metro: 28_000_000,
+    other: 25_000_000,
+  });
+  const SMALL_TENANT_REGION_LABELS = Object.freeze({
+    seoul: '서울특별시',
+    overcrowded: '과밀억제권역(서울 제외)·세종·용인·화성·김포',
+    metro: '광역시(과밀·군 제외)·안산·광주·파주·이천·평택',
+    other: '그 밖의 지역',
+  });
 
   // 사건번호(YYYY타경NNNNN) 연도로 감정 시점을 짐작하는 참고 힌트.
   const CASE_YEAR_HINTS = Object.freeze({
@@ -44,6 +80,7 @@
     sellBrokerageFee: '',
     incomeTaxRate: '',
     localIncomeTaxRate: '10',
+    otherIncome: '',
     rentDeposit: '',
     monthlyRent: '',
   });
@@ -182,17 +219,104 @@
     return { rate: null, label: '' };
   }
 
-  function acquisitionTaxNoteFor(kind, suggestion, hasManual) {
+  function acquisitionTaxNoteFor(kind, suggestion, hasManual, options = {}) {
     const prefix = hasManual ? '취득세율을 직접 입력했습니다. ' : '';
+    const area = Number(options.exclusiveArea || 0);
+    const overArea = area > RURAL_TAX_THRESHOLD_AREA;
+    const ruralText = kind === 'housing'
+      ? (overArea
+        ? ` 전용 ${area}㎡로 85㎡를 초과해 농어촌특별세 0.2%(${won(options.ruralTax || 0)})를 취득세와 별도로 자동 반영했습니다.`
+        : ` 전용 85㎡ 초과 주택은 농어촌특별세 0.2%가 자동 반영됩니다(현재 ${area > 0 ? `입력 ${area}㎡` : '전용면적 미입력'} — 미반영).`)
+      : '';
     if (kind === 'housing') {
-      if (suggestion.rate > 3) return `${prefix}주택 9억 초과 3.3%(취득세 3%+지방교육세 0.3%). 전용 85㎡ 초과 주택은 농어촌특별세 0.2%가 추가될 수 있습니다(자동 미반영).`;
-      if (suggestion.rate > 1.1) return `${prefix}주택 6~9억 구간은 취득세율이 1~3%로 슬라이딩 적용됩니다(지방교육세 10% 포함). 전용 85㎡ 초과 시 농어촌특별세 0.2% 추가 여부를 확인하세요(자동 미반영).`;
-      return `${prefix}주택 6억 이하 1.1%(취득세 1%+지방교육세 0.1%). 전용 85㎡ 초과 주택의 농어촌특별세 등 추가 여부는 세무 확인이 필요합니다.`;
+      if (suggestion.rate > 3) return `${prefix}주택 9억 초과 3.3%(취득세 3%+지방교육세 0.3%).${ruralText}`;
+      if (suggestion.rate > 1.1) return `${prefix}주택 6~9억 구간은 취득세율이 1~3%로 슬라이딩 적용됩니다(지방교육세 10% 포함).${ruralText}`;
+      return `${prefix}주택 6억 이하 1.1%(취득세 1%+지방교육세 0.1%).${ruralText}`;
     }
     if (kind === 'non_housing') {
       return `${prefix}토지·상가 등 비주거 4.6%(취득세 4%+지방교육세 0.4%+농어촌특별세 0.2%). 오피스텔·법인·조정지역은 세율이 달라질 수 있습니다.`;
     }
-    return `${prefix}물건종별을 확인하지 못해 기본 1.1%를 적용했습니다. 주택/비주거 여부에 따라 취득세율이 크게 달라집니다. 전용 85㎡ 초과 주택은 농어촌특별세 0.2%가 추가될 수 있습니다(자동 미반영).`;
+    return `${prefix}물건종별을 확인하지 못해 기본 1.1%를 적용했습니다. 주택/비주거 여부에 따라 취득세율이 크게 달라집니다. 주택으로 확인되면 전용 85㎡ 초과 시 농어촌특별세 0.2%가 자동 반영됩니다.`;
+  }
+
+  // 예상 세후 순수익 4단계 등급 배지
+  function profitGradeFor(profitWon, options = {}) {
+    if (options.available === false) return null;
+    const p = Number(profitWon);
+    if (!Number.isFinite(p)) return null;
+    if (p > PROFIT_GRADE_THRESHOLDS.excellent) return { key: 'excellent', label: '우수', range: '3,000만원 초과' };
+    if (p >= PROFIT_GRADE_THRESHOLDS.good) return { key: 'good', label: '양호', range: '1,500~2,999만원' };
+    if (p > 0) return { key: 'ambiguous', label: '애매', range: '1,500만원 미만' };
+    return { key: 'loss', label: '적자', range: '0원 이하' };
+  }
+
+  function normalizeRegionKeyLocal(region) {
+    const key = clean(region).toLowerCase().replace(/\s+/g, '');
+    if (!key) return 'other';
+    if (LATEST_SMALL_TENANT_PRIORITY[key] !== undefined) return key;
+    if (key.includes('서울')) return 'seoul';
+    if (/과밀|세종|용인|화성|김포|수원|성남|고양|부천|안양|과천|의왕|군포|시흥|하남|광명|구리/.test(key)) return 'overcrowded';
+    if (/광역시|부산|대구|인천|대전|울산|광주|안산|파주|이천|평택/.test(key)) return 'metro';
+    return 'other';
+  }
+
+  // 방공제 자동 기본값 제안: 권리분석의 소액임차인 최우선변제금(지역별 표)을 재사용한다.
+  function roomDeductionSuggestion(report) {
+    const criteria = report?.smallTenantCriteria || null;
+    const priority = Number(criteria?.priorityLimit || 0);
+    if (priority > 0) {
+      const regionKey = normalizeRegionKeyLocal(criteria?.region || '');
+      return {
+        amount: priority,
+        regionKey,
+        label: clean(criteria?.tierLabel || criteria?.regionLabel || SMALL_TENANT_REGION_LABELS[regionKey] || '그 밖의 지역'),
+        source: '권리분석 소액임차인 최우선변제 기준',
+      };
+    }
+    const regionKey = normalizeRegionKeyLocal(criteria?.region || report?.region || '');
+    return {
+      amount: LATEST_SMALL_TENANT_PRIORITY[regionKey] || LATEST_SMALL_TENANT_PRIORITY.other,
+      regionKey,
+      label: SMALL_TENANT_REGION_LABELS[regionKey] || SMALL_TENANT_REGION_LABELS.other,
+      source: '최신 시행령(2023.2.21.) 최우선변제금 기준',
+    };
+  }
+
+  function movingCostForArea(area) {
+    const n = Number(area || 0);
+    if (!(n > 0)) return 0;
+    const pyeong = n * 0.3025;
+    return Math.round((pyeong * COST_PRESET.movingCostPerPyeong) / 10_000) * 10_000;
+  }
+
+  // 부대비용 기본 프리셋: 기존 사용자 입력값(0이 아닌 값)은 덮어쓰지 않는다.
+  function applyCostPreset(planInput) {
+    const plan = normalizePlan(planInput);
+    const area = numberValue(plan.exclusiveArea);
+    const movingCost = movingCostForArea(area);
+    const entries = [
+      { key: 'registryCost', label: '기타 등기비용(인지대 15만+채권할인 30만)', value: COST_PRESET.stampDuty + COST_PRESET.bondDiscount },
+      { key: 'legalFee', label: '법무비', value: COST_PRESET.legalFee },
+      { key: 'repairCost', label: '수리비', value: COST_PRESET.repairCost },
+      { key: 'evictionCost', label: '명도비(이사비 평수×10만)', value: movingCost },
+    ];
+    const next = { ...plan };
+    const applied = [];
+    const skipped = [];
+    entries.forEach((entry) => {
+      if (!(entry.value > 0)) {
+        skipped.push({ ...entry, reason: '면적 미입력' });
+        return;
+      }
+      const current = numberValue(plan[entry.key]);
+      if (current > 0) {
+        skipped.push({ ...entry, reason: '직접 입력값 유지', current });
+        return;
+      }
+      next[entry.key] = String(entry.value);
+      applied.push(entry);
+    });
+    return { plan: normalizePlan(next), applied, skipped, movingCost, pyeong: area > 0 ? Math.round(area * 0.3025 * 100) / 100 : 0 };
   }
 
   function propertyKindLabel(kind) {
@@ -308,20 +432,41 @@
     };
   }
 
-  // 실거래가(국토부) 동일 단지·건물 후보가 있으면 평균 실거래가를 목표 매도가 제안으로 쓴다.
+  // 실거래가(국토부) 유사 거래 중앙값 → 동일 단지·건물 평균 순으로 목표 매도가 제안을 고른다.
   function readTradeSuggestion() {
     try {
       if (typeof sessionStorage === 'undefined') return null;
       const raw = sessionStorage.getItem(TRADE_STORAGE_KEY);
       if (!raw) return null;
       const parsed = JSON.parse(raw);
+      const similar = parsed?.similar;
+      const similarMedian = Number(similar?.medianWon || similar?.avgWon || 0);
+      if (similar?.available && similarMedian > 0) {
+        const count = Number(similar.count || 0);
+        const meanWon = Math.round(Number(similar.avgWon || similarMedian));
+        return {
+          avgWon: Math.round(similarMedian),
+          meanWon,
+          medianWon: Math.round(similarMedian),
+          label: `유사 거래 ${count}건`,
+          count,
+          source: '유사 거래 중앙값',
+          similar: true,
+          appliedLabel: clean(similar.appliedLabel || ''),
+          relaxed: Boolean(similar.relaxed),
+        };
+      }
       const comparable = Boolean(parsed?.tradeScope?.priceComparable || parsed?.comparison?.priceComparable);
       const avgWon = Number(parsed?.comparison?.avgTradeWon || (Number(parsed?.stats?.avgPrice || 0) * 10000));
       if (!comparable || !(avgWon > 0)) return null;
       return {
         avgWon: Math.round(avgWon),
+        meanWon: Math.round(avgWon),
+        medianWon: 0,
         label: clean(parsed?.tradeScope?.label || parsed?.comparison?.scopeLabel || '동일 단지·건물 후보'),
         count: Number(parsed?.stats?.count || parsed?.count || 0),
+        source: '동일 단지 실거래 평균',
+        similar: false,
       };
     } catch (_) {
       return null;
@@ -354,6 +499,7 @@
     const base = reportNumbers(report);
     const plannedBid = numberValue(plan.plannedBid);
     const expectedSalePrice = numberValue(plan.expectedSalePrice);
+    const exclusiveArea = numberValue(plan.exclusiveArea);
 
     // 취득세율: 물건종별·가격구간 자동 제안, 직접 입력 시 오버라이드
     const kindSetting = ['auto', 'housing', 'non_housing'].includes(plan.propertyKind) ? plan.propertyKind : 'auto';
@@ -370,7 +516,10 @@
     const acquisitionTaxRateLabel = hasManualAcquisitionTaxRate
       ? '직접 입력'
       : (suggestion.label || '물건종별 미확인 기본 1.1%');
-    const acquisitionTaxNote = acquisitionTaxNoteFor(propertyKind, suggestion.rate != null ? suggestion : { rate: acquisitionTaxRate }, hasManualAcquisitionTaxRate);
+    // 주택 전용 85㎡ 초과 농어촌특별세 0.2% (취득세 과세표준 기준으로 별도 반영)
+    const ruralTaxApplies = propertyKind === 'housing' && exclusiveArea > RURAL_TAX_THRESHOLD_AREA;
+    const ruralTax = ruralTaxApplies ? Math.round(plannedBid * RURAL_TAX_RATE / 100) : 0;
+    const acquisitionTaxNote = acquisitionTaxNoteFor(propertyKind, suggestion.rate != null ? suggestion : { rate: acquisitionTaxRate }, hasManualAcquisitionTaxRate, { exclusiveArea, ruralTax });
 
     const acquisitionTax = Math.round(plannedBid * acquisitionTaxRate / 100);
     const registryCost = Math.round(numberValue(plan.registryCost));
@@ -398,12 +547,18 @@
     const autoSellBrokerageFee = Math.round(expectedSalePrice * sellBrokerageFeeRate / 100);
     const sellBrokerageFee = hasManualBrokerageFee ? Math.round(numberValue(plan.sellBrokerageFee)) : autoSellBrokerageFee;
     const localIncomeTaxRate = numberValue(plan.localIncomeTaxRate);
-    const bidDeposit = Math.round(plannedBid * base.bidDepositRate / 100);
+    // 법원 입찰보증금은 입찰가와 무관하게 최저매각가격 × 입찰보증금률로 산정한다.
+    // 최저매각가격이 없는 예외 상황에서만 입찰 예정가를 폴백으로 쓰고 그 사실을 표기한다.
+    const bidDepositBasis = base.minBid > 0 ? base.minBid : plannedBid;
+    const bidDepositBasisSource = base.minBid > 0
+      ? '최저매각가격 기준'
+      : (plannedBid > 0 ? '최저매각가격 없음 — 입찰 예정가 기준' : '기준가 없음');
+    const bidDeposit = bidDepositBasis > 0 ? Math.round(bidDepositBasis * base.bidDepositRate / 100) : 0;
 
     // 매매사업자(단타) 모드 + 전용 85㎡ 초과 건물분 부가가치세 추정
     const traderMode = plan.traderMode === 'dealer' ? 'dealer' : 'individual';
     const isDealerMode = traderMode === 'dealer';
-    const exclusiveArea = numberValue(plan.exclusiveArea);
+    const otherIncome = isDealerMode ? Math.round(numberValue(plan.otherIncome)) : 0;
     const buildingRatioInput = clean(plan.buildingRatio) === '' ? DEFAULT_BUILDING_RATIO : clean(plan.buildingRatio);
     const buildingRatio = Math.min(100, Math.max(0, numberValue(buildingRatioInput)));
     const buildingVatInfo = computeBuildingVat({ traderMode, exclusiveArea, buildingRatio, salePrice: expectedSalePrice });
@@ -411,6 +566,7 @@
 
     const totalAcquisitionCost = plannedBid
       + acquisitionTax
+      + ruralTax
       + registryCost
       + legalFee
       + unpaidManagementFee
@@ -425,6 +581,7 @@
     const capitalGainAcquisitionPrice = plannedBid + base.inheritedTotal;
     const preTaxProfit = expectedSalePrice ? expectedSalePrice - capitalGainAcquisitionPrice : 0;
     const deductibleCost = acquisitionTax
+      + ruralTax
       + registryCost
       + legalFee
       + unpaidManagementFee
@@ -439,6 +596,18 @@
     const taxBracket = taxBracketForBase(taxableBase);
     const holdingRule = holdingTaxRule(holdingMonths);
     const hasManualIncomeTaxRate = manualValuePresent(plan.incomeTaxRate);
+    // 매매사업자 합산과세 옵션: 연간 기타소득(연봉 등) 입력 시 (기타소득 + 양도차익) 구간으로 계산
+    const hasOtherIncome = isDealerMode && !hasManualIncomeTaxRate && otherIncome > 0;
+    const combinedTaxableBase = hasOtherIncome ? otherIncome + taxableBase : 0;
+    const combinedTaxBracket = hasOtherIncome ? taxBracketForBase(combinedTaxableBase) : null;
+    const otherIncomeBracket = hasOtherIncome ? taxBracketForBase(otherIncome) : null;
+    const combinedIncomeTax = hasOtherIncome
+      ? Math.max(0, Math.round(combinedTaxableBase * combinedTaxBracket.rate / 100) - combinedTaxBracket.deduction)
+      : 0;
+    const otherIncomeTax = hasOtherIncome
+      ? Math.max(0, Math.round(otherIncome * otherIncomeBracket.rate / 100) - otherIncomeBracket.deduction)
+      : 0;
+    const incomeTaxIncrement = hasOtherIncome ? Math.max(0, combinedIncomeTax - otherIncomeTax) : 0;
     let incomeTaxRate;
     let incomeTaxDeduction;
     let taxBracketLabel;
@@ -448,9 +617,15 @@
       taxBracketLabel = '직접 입력';
     } else if (isDealerMode) {
       // 매매사업자(부동산매매업): 양도차익을 사업소득으로 보고 종합소득세 누진세율 적용(기본공제 250만 원·단기세율 미적용)
-      incomeTaxRate = taxBracket.rate;
-      incomeTaxDeduction = taxBracket.deduction;
-      taxBracketLabel = taxBracket.rate > 0 ? `사업소득 ${taxBracket.label}` : taxBracket.label;
+      if (hasOtherIncome) {
+        incomeTaxRate = combinedTaxBracket.rate;
+        incomeTaxDeduction = combinedTaxBracket.deduction;
+        taxBracketLabel = combinedTaxBracket.rate > 0 ? `기타소득 합산 사업소득 ${combinedTaxBracket.label}` : combinedTaxBracket.label;
+      } else {
+        incomeTaxRate = taxBracket.rate;
+        incomeTaxDeduction = taxBracket.deduction;
+        taxBracketLabel = taxBracket.rate > 0 ? `사업소득 ${taxBracket.label}` : taxBracket.label;
+      }
     } else if (holdingRule.isShortTerm) {
       incomeTaxRate = holdingRule.rate;
       incomeTaxDeduction = 0;
@@ -460,8 +635,11 @@
       incomeTaxDeduction = taxBracket.deduction;
       taxBracketLabel = taxBracket.label;
     }
-    const incomeTaxBeforeDeduction = Math.round(taxableBase * incomeTaxRate / 100);
-    const incomeTax = Math.max(0, incomeTaxBeforeDeduction - incomeTaxDeduction);
+    const incomeTaxBeforeDeduction = Math.round((hasOtherIncome ? combinedTaxableBase : taxableBase) * incomeTaxRate / 100);
+    // 기타소득 합산 시에는 (합산세액 − 기타소득 단독세액) 세금 증분만 이 물건 몫으로 반영한다.
+    const incomeTax = hasOtherIncome
+      ? incomeTaxIncrement
+      : Math.max(0, incomeTaxBeforeDeduction - incomeTaxDeduction);
     const localIncomeTax = Math.round(incomeTax * localIncomeTaxRate / 100);
     const totalTax = incomeTax + localIncomeTax;
     const totalCost = totalBurden + sellBrokerageFee + totalTax + buildingVat;
@@ -483,12 +661,17 @@
       hasManualIncomeTaxRate
         ? `양도세율은 직접 입력한 ${incomeTaxRate}%를 적용했습니다(누진공제 없음).`
         : (isDealerMode
-          ? '매매사업자(단타) 모드: 양도차익(매도가 − 취득가액 − 필요경비)을 사업소득으로 보고 종합소득세 누진세율(6~45%+누진공제)을 적용했습니다. 개인 양도세의 기본공제 250만 원과 단기세율(50%·40%)은 적용하지 않았습니다.'
+          ? (hasOtherIncome
+            ? `매매사업자 합산과세: 연간 기타소득(연봉 등) ${won(otherIncome)} + 양도차익 ${won(taxableBase)} = 합산 과세표준 ${won(combinedTaxableBase)}에 누진세율 ${combinedTaxBracket.rate}%·누진공제 ${won(combinedTaxBracket.deduction)}을 적용했습니다. 합산세액 ${won(combinedIncomeTax)} − 기타소득 단독세액 ${won(otherIncomeTax)} = 세금 증분 ${won(incomeTaxIncrement)}을 이 물건 몫으로 반영했습니다.`
+            : '매매사업자(단타) 모드: 양도차익(매도가 − 취득가액 − 필요경비)을 사업소득으로 보고 종합소득세 누진세율(6~45%+누진공제)을 적용했습니다. 개인 양도세의 기본공제 250만 원과 단기세율(50%·40%)은 적용하지 않았습니다.')
           : (holdingRule.isShortTerm
             ? `${holdingRule.label} 단기세율을 적용했습니다(누진공제 없음).`
             : '보유 2년 이상: 누진세율(6~45%+누진공제)을 적용했습니다. 장기보유특별공제·다주택 중과는 미반영입니다.')),
       `양도세 지방소득세는 계산된 소득세의 ${localIncomeTaxRate}%로 반영했습니다.`,
       '취득가액은 낙찰가 + 인수금액을 합산했고, 필요경비에는 취득세·등기·법무·수리·명도·보유이자·중도상환수수료·중개수수료를 반영했습니다.',
+      ruralTaxApplies
+        ? `주택 전용면적 ${exclusiveArea}㎡(85㎡ 초과) 농어촌특별세 ${RURAL_TAX_RATE}%: ${won(plannedBid)} × ${RURAL_TAX_RATE}% = ${won(ruralTax)}을 취득세와 별도로 반영했습니다.`
+        : `농어촌특별세(주택 85㎡ 초과 0.2%)는 ${propertyKind === 'housing' ? (exclusiveArea > 0 ? `전용 ${exclusiveArea}㎡로 85㎡ 이하` : '전용면적 미입력') : '주택으로 확인되지 않아'} 미반영입니다.`,
       isDealerMode
         ? (buildingVatInfo.applies
           ? `매매사업자 · 전용면적 ${exclusiveArea}㎡(85㎡ 초과) · 건물 비율 ${buildingRatio}% 기준: 매도가 ${won(expectedSalePrice)} × 건물 비율 × ${BUILDING_VAT_RATE}% = 건물분 부가가치세 ${won(buildingVat)}을 총 비용에 반영했습니다(매도가가 부가세 별도 공급가액이라는 가정).`
@@ -496,8 +679,11 @@
             ? '매도가가 비어 있어 건물분 부가가치세를 계산하지 않았습니다. 예상 매도가를 입력하면 매도가 기준으로 계산합니다.'
             : `매매사업자 모드에서도 전용면적 85㎡ 이하(입력값 ${exclusiveArea > 0 ? `${exclusiveArea}㎡` : '미입력'})는 건물분 부가가치세 면세로 계산했습니다.`))
         : '건물분 부가가치세는 매매사업자(단타) 모드에서 전용 85㎡ 초과일 때만 반영됩니다.',
+      isDealerMode && otherIncome > 0 && hasManualIncomeTaxRate
+        ? '세율을 직접 입력한 경우에는 연간 기타소득 합산과세를 적용하지 않았습니다.'
+        : '',
       '실제 세금은 주택 수, 조정지역, 장기보유특별공제, 필요경비 인정 범위, 사업자 여부에 따라 달라질 수 있으므로 세무사 확인이 필요합니다.',
-    ];
+    ].filter(Boolean);
 
     return {
       ...base,
@@ -555,6 +741,18 @@
       shortTermRate: holdingRule.isShortTerm ? holdingRule.rate : 0,
       localIncomeTaxRate,
       bidDeposit,
+      bidDepositBasis,
+      bidDepositBasisSource,
+      ruralTaxApplies,
+      ruralTaxRate: ruralTaxApplies ? RURAL_TAX_RATE : 0,
+      ruralTax,
+      otherIncome,
+      hasOtherIncome,
+      combinedTaxableBase,
+      combinedIncomeTax,
+      otherIncomeTax,
+      incomeTaxIncrement,
+      profitGrade: expectedSalePrice ? profitGradeFor(afterTaxProfit) : null,
       totalAcquisitionCost,
       totalBurden,
       requiredCash,
@@ -809,7 +1007,7 @@
     const explicit = numberValue(plan.targetSalePrice);
     if (explicit > 0) return { price: explicit, source: '목표 매도가' };
     if (expectedSalePrice > 0) return { price: expectedSalePrice, source: '예상 매도가' };
-    if (tradeSuggestion?.avgWon > 0) return { price: tradeSuggestion.avgWon, source: '동일 단지 실거래 평균' };
+    if (tradeSuggestion?.avgWon > 0) return { price: tradeSuggestion.avgWon, source: tradeSuggestion.source || '동일 단지 실거래 평균' };
     return { price: 0, source: '없음' };
   }
 
@@ -843,7 +1041,16 @@
     const breakEvenSalePriceSolved = solveBreakEvenSalePrice(plan, report);
 
     snapshot.tradeSuggestion = tradeSuggestion
-      ? { available: true, avgWon: tradeSuggestion.avgWon, label: tradeSuggestion.label, count: tradeSuggestion.count }
+      ? {
+        available: true,
+        avgWon: tradeSuggestion.avgWon,
+        meanWon: tradeSuggestion.meanWon || tradeSuggestion.avgWon,
+        medianWon: tradeSuggestion.medianWon || 0,
+        label: tradeSuggestion.label,
+        count: tradeSuggestion.count,
+        source: tradeSuggestion.source || '동일 단지 실거래 평균',
+        similar: Boolean(tradeSuggestion.similar),
+      }
       : { available: false, avgWon: 0, label: '', count: 0 };
     snapshot.targetSalePrice = targetSale.price;
     snapshot.targetSalePriceSource = targetSale.source;
@@ -887,16 +1094,34 @@
     });
   }
 
+  function planBindingEl(card, key) {
+    return card.querySelector(`[data-bid-plan="${key}"]`);
+  }
+
   function setText(card, key, value) {
-    const el = card.querySelector(`[data-bid-plan="${key}"]`);
+    const el = planBindingEl(card, key);
     if (!el) return;
     const next = String(value ?? '');
     if (el.textContent !== next) el.textContent = next;
   }
 
+  function setGradeBadge(card, key, grade) {
+    const el = planBindingEl(card, key);
+    if (!el) return;
+    const nextText = grade ? grade.label : '-';
+    if (el.textContent !== nextText) el.textContent = nextText;
+    const nextClass = `v2-profit-grade ${grade ? grade.key : 'none'}`;
+    if (el.className !== nextClass) el.className = nextClass;
+    const title = grade ? `${grade.label} (${grade.range})` : '예상 매도가를 입력하면 수익 등급을 표시합니다.';
+    if (el.getAttribute('title') !== title) el.setAttribute('title', title);
+  }
+
   function taxModeNoteText(snapshot) {
     if (snapshot.isDealerMode) {
-      return '매매사업자(단타) 모드: 양도차익을 사업소득으로 보고 종합소득세 누진세율(6~45%+누진공제) + 지방소득세로 추정합니다(기본공제 250만 원·단기세율 미적용). 전용 85㎡ 초과 매도 시 건물분 부가가치세 10%를 매도가 기준으로 반영합니다. 정확한 세무 검토는 세무사 확인이 필요합니다.';
+      const combined = snapshot.hasOtherIncome
+        ? ` 연간 기타소득 ${won(snapshot.otherIncome)}을 합산한 과세표준 ${won(snapshot.combinedTaxableBase)} 구간(${snapshot.incomeTaxRate}%)으로 계산하고 세금 증분 ${won(snapshot.incomeTaxIncrement)}을 반영했습니다.`
+        : '';
+      return `매매사업자(단타) 모드: 양도차익을 사업소득으로 보고 종합소득세 누진세율(6~45%+누진공제) + 지방소득세로 추정합니다(기본공제 250만 원·단기세율 미적용).${combined} 전용 85㎡ 초과 매도 시 건물분 부가가치세 10%를 매도가 기준으로 반영합니다. 정확한 세무 검토는 세무사 확인이 필요합니다.`;
     }
     return '개인 양도세 모드: 단기 1년 미만 50% · 1~2년 40%, 2년 이상 누진세율(6~45%+누진공제) + 지방소득세, 양도소득 기본공제 연 250만 원을 적용합니다.';
   }
@@ -931,6 +1156,7 @@
         basis: '목표·예상 매도가 미입력',
         note: '목표 매도가·예상 매도가를 입력하거나 실거래가를 조회하면 세후 기준 수익률을 계산합니다.',
         negative: false,
+        grade: null,
       };
     }
     const ref = target > 0 && target !== expected
@@ -944,6 +1170,7 @@
         basis: '투입 현금 0원 이하',
         note: '입찰가·대출 조건을 다시 확인하세요.',
         negative: false,
+        grade: null,
       };
     }
     const basisLabel = target > 0 ? (source || '목표 매도가') : '예상 매도가';
@@ -953,6 +1180,8 @@
       basis: `${basisLabel} ${won(basisPrice)} 기준`,
       note: `세후 순수익 ${won(ref.afterTaxProfit)} · 투입 현금 ${won(requiredCash)} 기준 · ${ref.isDealerMode ? '매매사업자(단타)' : '개인 양도세'} 가정`,
       negative: Number(ref.roi) < 0,
+      grade: profitGradeFor(ref.afterTaxProfit),
+      afterTaxProfit: ref.afterTaxProfit,
     };
   }
 
@@ -966,13 +1195,26 @@
       reportNumbers(report),
       snapshot.tradeSuggestion?.avgWon || 0,
       snapshot.tradeSuggestion?.label || '',
+      snapshot.tradeSuggestion?.meanWon || 0,
+      report?.smallTenantCriteria?.priorityLimit || 0,
+      report?.smallTenantCriteria?.region || '',
     ]);
     if (card.dataset.calcSignature === calcSignature) return snapshot;
     card.dataset.calcSignature = calcSignature;
     savePlan(report, plan);
 
     setText(card, 'deposit', won(snapshot.bidDeposit));
+    setText(card, 'depositNote', snapshot.plannedBid || snapshot.bidDeposit ? `${snapshot.bidDepositBasisSource} · ${snapshot.bidDepositRate}%` : '-');
     setText(card, 'acquisitionTax', won(snapshot.acquisitionTax));
+    setText(card, 'ruralTax', won(snapshot.ruralTax));
+    setText(card, 'ruralTaxNote', snapshot.ruralTaxApplies ? `전용 ${snapshot.exclusiveArea}㎡ · 0.2% 반영` : (snapshot.propertyKind === 'housing' ? `전용 ${snapshot.exclusiveArea > 0 ? `${snapshot.exclusiveArea}㎡` : '미입력'} — 미반영` : '주택 아님/미확인 — 미반영'));
+    setText(card, 'combinedTaxableBase', snapshot.hasOtherIncome ? won(snapshot.combinedTaxableBase) : '-');
+    setText(card, 'combinedIncomeTax', snapshot.hasOtherIncome ? won(snapshot.combinedIncomeTax) : '-');
+    setText(card, 'otherIncomeTax', snapshot.hasOtherIncome ? won(snapshot.otherIncomeTax) : '-');
+    setText(card, 'incomeTaxIncrement', snapshot.hasOtherIncome ? won(snapshot.incomeTaxIncrement) : '-');
+    setText(card, 'otherIncomeNote', snapshot.hasOtherIncome
+      ? `기타소득 합산 ${snapshot.incomeTaxRate}% 구간 · 합산세액 ${won(snapshot.combinedIncomeTax)} − 단독세액 ${won(snapshot.otherIncomeTax)}`
+      : (snapshot.isDealerMode ? (snapshot.hasManualIncomeTaxRate ? '세율 직접 입력 시 합산과세 미적용' : '매매사업자 모드에서만 적용') : '매매사업자 모드에서만 적용'));
     setText(card, 'acquisitionTaxRateApplied', `${snapshot.acquisitionTaxRate}%`);
     setText(card, 'acquisitionTaxRateSource', `${snapshot.acquisitionTaxRateLabel} · ${snapshot.acquisitionTaxRateSource}`);
     setText(card, 'propertyKindSource', snapshot.propertyKindSource);
@@ -988,6 +1230,18 @@
     setText(card, 'appraisalLoanCap', won(snapshot.appraisalLoanCap));
     setText(card, 'bidLoanCap', won(snapshot.bidLoanCap));
     setText(card, 'roomDeduction', won(snapshot.roomDeduction));
+    const roomSuggestion = roomDeductionSuggestion(report);
+    setText(card, 'roomDeductionSuggestion', `${won(roomSuggestion.amount)} · ${roomSuggestion.label}`);
+    setText(card, 'roomDeductionSuggestionNote', roomSuggestion.source);
+    const roomButton = card.querySelector('[data-bid-suggest="room-deduction"]');
+    if (roomButton) {
+      const label = snapshot.roomDeduction > 0 && Math.abs(snapshot.roomDeduction - roomSuggestion.amount) < 1
+        ? '방공제 반영됨'
+        : `방공제 ${won(roomSuggestion.amount)} 자동 반영`;
+      if (roomButton.textContent !== label) roomButton.textContent = label;
+    }
+    const roomZeroWarn = snapshot.roomDeduction === 0 && roomSuggestion.amount > 0;
+    setText(card, 'roomDeductionWarn', roomZeroWarn ? `방공제 0원(미반영) — 이 지역 최우선변제금 ${won(roomSuggestion.amount)}을 반영하려면 버튼을 누르세요.` : '법원 소액임차인 최우선변제금 기준 제안값이며 직접 수정할 수 있습니다.');
     setText(card, 'suggestedLoan', won(snapshot.suggestedLoan));
     setText(card, 'loanAmount', won(snapshot.loanAmount));
     setText(card, 'loanSource', snapshot.hasManualLoan ? '직접 입력' : '한도 참고 자동 반영');
@@ -1031,6 +1285,7 @@
     setText(card, 'totalTax', won(snapshot.totalTax));
     setText(card, 'totalCost', won(snapshot.totalCost));
     setText(card, 'afterTaxProfit', snapshot.expectedSalePrice ? won(snapshot.afterTaxProfit) : '-');
+    setGradeBadge(card, 'profitGrade', snapshot.profitGrade);
     setText(card, 'breakEvenSalePrice', snapshot.expectedSalePrice ? won(snapshot.breakEvenSalePrice) : '-');
     setText(card, 'breakEvenSalePriceSolved', snapshot.breakEvenSalePriceSolved ? won(snapshot.breakEvenSalePriceSolved) : '-');
     setText(card, 'holdingMonthlyCost', won(snapshot.holdingMonthlyCost));
@@ -1043,12 +1298,20 @@
     setText(card, 'roiHighlight', highlight.value);
     setText(card, 'roiBasis', highlight.basis);
     setText(card, 'roiHighlightNote', highlight.note);
+    setGradeBadge(card, 'roiProfitGrade', highlight.grade || null);
     const highlightBox = card.querySelector('[data-bid-roi-highlight]');
     if (highlightBox) {
       highlightBox.classList.toggle('is-unavailable', !highlight.available);
       highlightBox.classList.toggle('is-negative', Boolean(highlight.negative));
     }
     setText(card, 'message', snapshot.message);
+
+    card.querySelectorAll('[data-bid-roi-preset]').forEach((btn) => {
+      const active = clean(plan.targetRoi) === clean(btn.dataset.bidRoiPreset) && clean(plan.targetProfit) === '';
+      if (btn.classList.contains('active') !== active) btn.classList.toggle('active', active);
+      const pressed = active ? 'true' : 'false';
+      if (btn.getAttribute('aria-pressed') !== pressed) btn.setAttribute('aria-pressed', pressed);
+    });
 
     const maxBid = snapshot.maxBid;
     setText(card, 'maxBidAmount', maxBid && maxBid.feasible ? won(maxBid.amount) : (maxBid ? '목표 미달' : '-'));
@@ -1075,7 +1338,10 @@
     if (tradeButton) {
       if (snapshot.tradeSuggestion?.available) {
         tradeButton.disabled = false;
-        tradeButton.textContent = `실거래 ${snapshot.tradeSuggestion.label} 평균 ${won(snapshot.tradeSuggestion.avgWon)} 반영`;
+        const t = snapshot.tradeSuggestion;
+        tradeButton.textContent = t.similar
+          ? `유사 거래 ${t.count}건 중앙값 ${won(t.avgWon)} 반영`
+          : `실거래 ${t.label} 평균 ${won(t.avgWon)} 반영`;
       } else {
         tradeButton.disabled = true;
         tradeButton.textContent = '동일 단지·건물 실거래 후보 없음';
@@ -1104,6 +1370,7 @@
           <small data-bid-plan="roiBasis">목표·예상 매도가 미입력</small>
         </div>
         <strong data-bid-plan="roiHighlight">시세 입력 필요</strong>
+        <span class="v2-profit-grade none" data-bid-plan="roiProfitGrade" title="예상 매도가를 입력하면 수익 등급을 표시합니다.">-</span>
         <p data-bid-plan="roiHighlightNote">목표 매도가·예상 매도가를 입력하거나 실거래가를 조회하면 세후 기준 수익률을 계산합니다.</p>
       </div>
       <p class="v2-note">입찰가, 대출, 보유비용, 매도비용을 넣어 필요 현금과 세후수익을 참고 계산합니다. 목표 매도가와 목표 수익을 넣으면 최대 응찰가를 역산합니다.</p>
@@ -1121,19 +1388,29 @@
         </div>
         <p class="v2-note" data-bid-plan="taxModeNote">개인 양도세 모드: 단기 1년 미만 50% · 1~2년 40%, 2년 이상 누진세율(6~45%+누진공제) + 지방소득세, 양도소득 기본공제 연 250만 원을 적용합니다.</p>
         <div class="v2-input-grid">
-          ${inputHtml('exclusiveArea', '전용면적(㎡)', '예: 49.5 (85㎡ 초과 시 건물분 부가세)')}
+          ${inputHtml('exclusiveArea', '전용면적(㎡)', '예: 49.5 (85㎡ 초과 시 건물분 부가세·농특세)')}
           ${inputHtml('buildingRatio', '건물 비율(%) — 매매사업자 85㎡ 초과 부가세용', '기본 40')}
+          ${inputHtml('otherIncome', '연간 기타소득(연봉 등, 원) — 매매사업자 합산과세', '예: 50,000,000 (매매사업자 모드에서만)')}
         </div>
         <div class="v2-grid four">
           <div class="v2-info-box"><span>적용 과세 방식</span><strong data-bid-plan="traderModeLabel">개인 양도세</strong></div>
           <div class="v2-info-box"><span>건물분 부가가치세(추정)</span><strong data-bid-plan="buildingVat">0원</strong><small data-bid-plan="buildingVatNote">-</small></div>
         </div>
+        <div class="v2-grid four">
+          <div class="v2-info-box"><span>합산 과세표준(기타소득+양도차익)</span><strong data-bid-plan="combinedTaxableBase">-</strong></div>
+          <div class="v2-info-box"><span>합산 종합소득세</span><strong data-bid-plan="combinedIncomeTax">-</strong></div>
+          <div class="v2-info-box"><span>기타소득 단독세액</span><strong data-bid-plan="otherIncomeTax">-</strong></div>
+          <div class="v2-info-box"><span>세금 증분(합산−단독)</span><strong data-bid-plan="incomeTaxIncrement">-</strong><small data-bid-plan="otherIncomeNote">매매사업자 모드에서만 적용</small></div>
+        </div>
         <h4 style="margin-top:14px;">목표 기반 최대 응찰가 역산</h4>
-        <p class="v2-note">목표 매도가(비우면 예상 매도가·동일 단지 실거래 평균 사용)와 목표 세후 수익률(또는 최소 세후 순수익 금액)을 넣으면, 취득세·등기·수리·명도·이자·인수금·양도세를 모두 반영한 최대 진입 가능 금액을 이진탐색으로 계산합니다.</p>
+        <p class="v2-note">목표 매도가(비우면 예상 매도가·유사 거래 중앙값·동일 단지 실거래 평균 사용)와 목표 세후 수익률(또는 최소 세후 순수익 금액)을 넣으면, 취득세·등기·수리·명도·이자·인수금·양도세를 모두 반영한 최대 진입 가능 금액을 이진탐색으로 계산합니다.</p>
         <div class="v2-input-grid">
           ${inputHtml('targetSalePrice', '목표 매도가', '비우면 예상 매도가 사용')}
           ${inputHtml('targetRoi', '목표 세후 수익률(%)', '예: 20')}
           ${inputHtml('targetProfit', '또는 최소 세후 순수익(원)', '비우면 수익률 기준')}
+        </div>
+        <div class="v2-cta-row v2-bid-preset-row">
+          ${ROI_PRESETS.map((preset) => `<button type="button" class="v2-secondary-btn" data-bid-roi-preset="${esc(preset.value)}" aria-pressed="false">${esc(preset.label)}</button>`).join('')}
         </div>
         <div class="v2-cta-row v2-bid-target-actions">
           <button type="button" class="v2-secondary-btn" data-bid-suggest="trade" disabled>동일 단지·건물 실거래 후보 없음</button>
@@ -1154,9 +1431,9 @@
         <h4>핵심 계산 결과</h4>
         <div class="v2-grid four">
           <div class="v2-info-box"><span>필요 현금</span><strong data-bid-plan="requiredCash">0원</strong></div>
-          <div class="v2-info-box"><span>입찰보증금</span><strong data-bid-plan="deposit">0원</strong></div>
+          <div class="v2-info-box"><span>입찰보증금</span><strong data-bid-plan="deposit">0원</strong><small data-bid-plan="depositNote">최저매각가격 기준 · 10%</small></div>
           <div class="v2-info-box"><span>대출 반영액</span><strong data-bid-plan="loanAmount">0원</strong><small data-bid-plan="loanSource">-</small></div>
-          <div class="v2-info-box"><span>세후수익</span><strong data-bid-plan="afterTaxProfit">-</strong></div>
+          <div class="v2-info-box"><span>세후수익</span><strong data-bid-plan="afterTaxProfit">-</strong><small><span class="v2-profit-grade none" data-bid-plan="profitGrade" title="예상 매도가를 입력하면 수익 등급을 표시합니다.">-</span></small></div>
         </div>
         <div class="v2-grid four">
           <div class="v2-info-box"><span>입찰가+인수 포함 부담</span><strong data-bid-plan="burden">0원</strong></div>
@@ -1174,18 +1451,25 @@
         <summary class="v2-bid-toggle">상세 비용·대출·세금 입력</summary>
         <p class="v2-note">기본값으로 먼저 계산하고, 실제 비용이나 대출 조건이 있으면 이 영역에서 조정하세요.</p>
         <h4>취득·보유 비용</h4>
+        <div class="v2-cta-row v2-bid-preset-row">
+          <button type="button" class="v2-secondary-btn v2-bid-cost-preset-btn" data-bid-cost-preset>기본 비용 채우기</button>
+        </div>
+        <p class="v2-note" id="v2BidCostPresetNote">인지대 15만 · 채권할인 30만 · 법무사 50만 · 수리비 200만 · 이사비 전용평수×10만 — 비어 있는 항목만 채우고 직접 입력한 값은 유지합니다.</p>
         <div class="v2-input-grid">
           ${selectHtml('propertyKind', '물건종별(취득세율 자동 제안)', [['auto', '자동(물건종별 추정)'], ['housing', '주택'], ['non_housing', '토지·상가·비주거']])}
           ${inputHtml('acquisitionTaxRate', '취득세율+지방세율(%)', '비우면 물건종별 자동 제안')}
-          ${inputHtml('registryCost', '기타 등기비용', '예: 1,000,000')}
+          ${inputHtml('registryCost', '기타 등기비용(인지대·채권할인 등)', '예: 1,000,000')}
           ${inputHtml('legalFee', '법무비', '예: 800,000')}
           ${inputHtml('unpaidManagementFee', '미납관리비', '예: 2,000,000')}
           ${inputHtml('repairCost', '수리비', '예: 20,000,000')}
-          ${inputHtml('evictionCost', '명도비', '예: 5,000,000')}
+          ${inputHtml('evictionCost', '명도비(이사비)', '예: 5,000,000')}
         </div>
         <div class="v2-grid compact" style="margin-top:10px;">
           <div class="v2-info"><div class="k">물건종별 판정</div><div class="v" data-bid-plan="propertyKindSource">-</div></div>
           <div class="v2-info"><div class="k">적용 취득세율</div><div class="v"><span data-bid-plan="acquisitionTaxRateApplied">-</span> · <span data-bid-plan="acquisitionTaxRateSource">-</span></div></div>
+        </div>
+        <div class="v2-grid compact" style="margin-top:10px;">
+          <div class="v2-info"><div class="k">농어촌특별세(주택 85㎡ 초과 0.2%)</div><div class="v"><span data-bid-plan="ruralTax">0원</span> · <span data-bid-plan="ruralTaxNote">-</span></div></div>
         </div>
         <p class="v2-note" data-bid-plan="acquisitionTaxNote">-</p>
         <h4 style="margin-top:14px;">대출·이자</h4>
@@ -1198,6 +1482,13 @@
           ${inputHtml('holdingMonths', '보유기간(개월)', '예: 6')}
           ${inputHtml('prepaymentPenaltyRate', '중도상환수수료율(%)', '예: 1')}
         </div>
+        <div class="v2-grid compact" style="margin-top:10px;">
+          <div class="v2-info"><div class="k">방공제 자동 제안(지역 최우선변제금)</div><div class="v" data-bid-plan="roomDeductionSuggestion">-</div><small data-bid-plan="roomDeductionSuggestionNote">-</small></div>
+        </div>
+        <div class="v2-cta-row">
+          <button type="button" class="v2-secondary-btn" data-bid-suggest="room-deduction">방공제 자동 반영</button>
+        </div>
+        <p class="v2-note" data-bid-plan="roomDeductionWarn">법원 소액임차인 최우선변제금 기준 제안값이며 직접 수정할 수 있습니다.</p>
         <h4 style="margin-top:14px;">매도·세금</h4>
         <div class="v2-input-grid">
           ${inputHtml('sellBrokerageFee', '매도 중개수수료', '비우면 매도가 기준 자동')}
@@ -1276,7 +1567,9 @@
       <ul class="v2-list">
         <li data-bid-plan="message">입찰가와 예상 매도가를 입력하면 필요 현금과 세후수익을 계산합니다.</li>
         <li>대출 가능 여부는 LTV, DSR, 지역 규제, 신용, 소득, 주택 수에 따라 달라집니다. 금융기관 확인이 필요합니다.</li>
-        <li>취득세율은 물건종별·가격구간으로 자동 제안하며 상세 입력에서 직접 바꿀 수 있습니다. 85㎡ 초과 주택 농어촌특별세 등은 별도 확인이 필요합니다.</li>
+        <li>취득세율은 물건종별·가격구간으로 자동 제안하며 상세 입력에서 직접 바꿀 수 있습니다. 주택 전용 85㎡ 초과 시 농어촌특별세 0.2%를 자동 반영합니다.</li>
+        <li>입찰보증금은 입찰가와 무관하게 최저매각가격 × 입찰보증금률로 계산합니다(최저매각가격이 없을 때만 입찰가 기준 폴백).</li>
+        <li>수익 등급: 우수(3,000만원 초과) · 양호(1,500~2,999만원) · 애매(1,500만원 미만) · 적자(0원 이하).</li>
         <li>매도 중개수수료와 양도세는 비워두면 참고 계산기 기준으로 자동 산정합니다(보유기간 단기세율·기본공제 250만 원 가정 포함).</li>
         <li>세금 계산은 참고용입니다. 실제 양도세·소득세·지방세는 세무 전문가 확인이 필요합니다.</li>
         <li>권리관계와 명도 가능성은 원본 서류와 현장 확인이 필요합니다.</li>
@@ -1310,6 +1603,47 @@
         const plannedInput = card.querySelector('#v2PlannedBidInput') || card.querySelector('[data-bid-plan-field="plannedBid"]');
         if (plannedInput && bidValue) {
           plannedInput.value = bidValue;
+          updateCalculated(card, report);
+        }
+        return;
+      }
+      const roiPreset = event.target.closest?.('[data-bid-roi-preset]');
+      if (roiPreset) {
+        const roiInput = card.querySelector('#v2BidPlan_targetRoi');
+        const profitInput = card.querySelector('#v2BidPlan_targetProfit');
+        if (roiInput) roiInput.value = clean(roiPreset.dataset.bidRoiPreset);
+        if (profitInput) profitInput.value = '';
+        updateCalculated(card, report);
+        return;
+      }
+      const costPreset = event.target.closest?.('[data-bid-cost-preset]');
+      if (costPreset) {
+        const currentPlan = readPlanFromCard(card, loadPlan(report));
+        const result = applyCostPreset(currentPlan);
+        result.applied.forEach((entry) => {
+          const input = card.querySelector(`[data-bid-plan-field="${entry.key}"]`);
+          if (input) input.value = String(entry.value);
+        });
+        updateCalculated(card, report);
+        const noteEl = card.querySelector('#v2BidCostPresetNote');
+        if (noteEl) {
+          const appliedText = result.applied.length
+            ? `채웠습니다: ${result.applied.map((entry) => `${entry.label} ${won(entry.value)}`).join(' · ')}`
+            : '채울 빈 비용 항목이 없습니다.';
+          const skippedText = result.skipped.length
+            ? ` 유지: ${result.skipped.map((entry) => `${entry.label}(${entry.reason}${entry.current ? ` ${won(entry.current)}` : ''})`).join(' · ')}`
+            : '';
+          const areaNote = result.pyeong > 0 ? ` (전용 ${result.pyeong}평)` : ' (전용면적 미입력 — 이사비는 건너뜀)';
+          noteEl.textContent = `${appliedText}${skippedText}${areaNote}`;
+        }
+        return;
+      }
+      const roomSuggest = event.target.closest?.('[data-bid-suggest="room-deduction"]');
+      if (roomSuggest) {
+        const suggestion = roomDeductionSuggestion(report);
+        const roomInput = card.querySelector('#v2BidPlan_roomDeduction');
+        if (roomInput && suggestion.amount > 0) {
+          roomInput.value = String(suggestion.amount);
           updateCalculated(card, report);
         }
         return;
@@ -1386,6 +1720,12 @@
     BASIC_DEDUCTION_CAP,
     BUILDING_VAT_THRESHOLD_AREA,
     BUILDING_VAT_RATE,
+    RURAL_TAX_THRESHOLD_AREA,
+    RURAL_TAX_RATE,
+    PROFIT_GRADE_THRESHOLDS,
+    ROI_PRESETS,
+    COST_PRESET,
+    LATEST_SMALL_TENANT_PRIORITY,
     storageKey,
     loadPlan,
     savePlan,
@@ -1396,6 +1736,11 @@
     acquisitionTaxSuggestion,
     parseCaseYearHint,
     computeBuildingVat,
+    profitGradeFor,
+    roomDeductionSuggestion,
+    movingCostForArea,
+    applyCostPreset,
+    readTradeSuggestion,
     buildBidSimulator,
     computeCoreSnapshot,
     computePlan,

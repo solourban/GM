@@ -97,15 +97,21 @@
       const expectedSalePrice = numberValue(stored && typeof stored === 'object' ? stored.expectedSalePrice : '');
       const inheritedTotal = numberValue(report?.inherited?.total);
       const bidDepositRate = numberValue(report?.basic?.['입찰보증금률']) || 10;
-      const bidDeposit = Math.round(plannedBid * bidDepositRate / 100);
+      const minBid = numberValue(report?.basic?.['최저매각가격'] || report?.basic?.['최저가']);
+      // 입찰보증금은 입찰가와 무관하게 최저매각가격 × 보증금률(최저가가 없을 때만 입찰가 폴백).
+      const bidDepositBasis = minBid > 0 ? minBid : plannedBid;
+      const bidDeposit = Math.round(bidDepositBasis * bidDepositRate / 100);
       return {
         plannedBid,
         expectedSalePrice,
         bidDeposit,
+        bidDepositBasis,
+        bidDepositBasisSource: minBid > 0 ? '최저매각가격' : '입찰 예정가(최저가 없음)',
+        bidDepositRate,
         totalBurden: plannedBid + inheritedTotal,
         message: plannedBidMessage({
           plannedBid,
-          minBid: numberValue(report?.basic?.['최저매각가격'] || report?.basic?.['최저가']),
+          minBid,
           upper: numberValue(report?.bidRec?.upper),
           inheritedTotal,
           riskLevel: report?.risk?.level || 'ok',
@@ -476,7 +482,12 @@
     const bidPlan = loadBidPlanSnapshot(report);
     const plannedBid = bidPlan?.plannedBid || 0;
     const plannedBidDepositRate = numberValue(report?.basic?.['입찰보증금률']) || 10;
-    const plannedBidDeposit = bidPlan?.bidDeposit ?? Math.round(plannedBid * plannedBidDepositRate / 100);
+    const plannedBidDepositBasis = minBid > 0 ? minBid : plannedBid;
+    const plannedBidDeposit = bidPlan?.bidDeposit ?? Math.round(plannedBidDepositBasis * plannedBidDepositRate / 100);
+    const bidDepositBasisLabel = bidPlan?.bidDepositBasisSource || (minBid > 0 ? '최저매각가격' : '입찰 예정가(최저가 없음)');
+    const profitGrade = bidPlan?.expectedSalePrice && bidPlan?.afterTaxProfit != null
+      ? (window.__auctionBidPlan?.profitGradeFor?.(bidPlan.afterTaxProfit) || null)
+      : null;
     const plannedTotal = bidPlan?.totalBurden ?? plannedBid + inheritedTotal;
     const plannedMessage = plannedBidMessage({
       plannedBid,
@@ -504,13 +515,14 @@
       lines.push('');
       lines.push('입찰가·자금 계산:');
       lines.push(`- 입찰 예정가: ${money(plannedBid)}`);
-      lines.push(`- 입찰보증금(${plannedBidDepositRate}%): ${money(plannedBidDeposit)}`);
+      lines.push(`- 입찰보증금(${bidDepositBasisLabel}의 ${plannedBidDepositRate}%): ${money(plannedBidDeposit)}`);
       lines.push(`- 입찰가+인수 포함 부담: ${money(plannedTotal)}`);
       if (bidPlan?.totalAcquisitionCost) lines.push(`- 총 취득비용: ${money(bidPlan.totalAcquisitionCost)}`);
       if (bidPlan?.loanAmount) lines.push(`- 대출 반영액: ${money(bidPlan.loanAmount)}`);
       if (bidPlan?.requiredCash) lines.push(`- 필요 현금: ${money(bidPlan.requiredCash)}`);
       if (bidPlan?.expectedSalePrice) lines.push(`- 예상 매도가: ${money(bidPlan.expectedSalePrice)}`);
       if (bidPlan?.expectedSalePrice) lines.push(`- 세후수익: ${signedWon(bidPlan.afterTaxProfit)}`);
+      if (profitGrade) lines.push(`- 수익 등급: ${clean(profitGrade.label)} (${clean(profitGrade.range)})`);
       if (bidPlan?.expectedSalePrice && bidPlan?.requiredCash) lines.push(`- 수익률: ${ratio(bidPlan.roi)}`);
       lines.push(`- 판단: ${bidPlan?.message || plannedMessage}`);
       lines.push('- 주의: 대출 가능 여부와 세금은 참고값이며 금융기관·세무 확인이 필요합니다.');

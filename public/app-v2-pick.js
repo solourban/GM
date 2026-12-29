@@ -788,8 +788,9 @@
         ? '감정가 기준 참고값'
         : (roi.basis === 'trade' ? '실거래 평균 기준' : (roi.basis === 'target' ? '목표 매도가 기준' : '예상 매도가 기준')))
       : '시세 입력 후 계산';
+    const profitGrade = roi?.available && bid?.profitGradeFor ? bid.profitGradeFor(roi.afterTaxProfit) : null;
     const profit = roi?.available
-      ? `<strong class="${Number(roi.afterTaxProfit) < 0 ? 'neg' : ''}">${esc(formatKoreanMoney(roi.afterTaxProfit))}</strong>`
+      ? `<strong class="${Number(roi.afterTaxProfit) < 0 ? 'neg' : ''}">${esc(formatKoreanMoney(roi.afterTaxProfit))}</strong>${profitGrade ? ` <span class="v2-profit-grade ${esc(profitGrade.key)}" title="${esc(profitGrade.range)}">${esc(profitGrade.label)}</span>` : ''}`
       : '<strong class="muted">-</strong>';
     const metaParts = [entry.court, entry.address].filter(Boolean);
     const sourcesText = (entry.sources || []).join(' · ');

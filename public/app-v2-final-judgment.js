@@ -271,6 +271,9 @@
         holdingMonthlyCost: bidPlan.holdingMonthlyCost,
         afterTaxProfit: bidPlan.afterTaxProfit,
         roi: bidPlan.roi,
+        profitGrade: bidPlan.expectedSalePrice
+          ? (window.__auctionBidPlan?.profitGradeFor?.(bidPlan.afterTaxProfit) || null)
+          : null,
         message: clean(bidPlan.message || ''),
       } : null,
       nextChecks: nextChecks(currentReport, location, trades, bidPlan),
@@ -294,11 +297,12 @@
   function bidPlanSummaryHtml(snapshot) {
     const plan = snapshot.bidPlan;
     if (!plan) return '';
+    const grade = plan.profitGrade || null;
     return `
       <div class="v2-info"><div class="k">입찰 예정가</div><div class="v">${esc(money(plan.plannedBid))}</div></div>
       <div class="v2-info"><div class="k">입찰가 기준 실질부담</div><div class="v">${esc(money(plan.totalBurden))}</div></div>
       <div class="v2-info"><div class="k">필요 현금</div><div class="v">${esc(money(plan.requiredCash))}</div></div>
-      <div class="v2-info"><div class="k">세후수익</div><div class="v">${esc(money(plan.afterTaxProfit))}</div></div>
+      <div class="v2-info"><div class="k">세후수익</div><div class="v">${esc(money(plan.afterTaxProfit))}${grade ? ` <span class="v2-profit-grade ${esc(grade.key)}" title="${esc(grade.range)}">${esc(grade.label)}</span>` : ''}</div></div>
       <div class="v2-info"><div class="k">수익률</div><div class="v">${esc(plan.expectedSalePrice ? ratioText(plan.roi) : '-')}</div></div>
       <div class="v2-info"><div class="k">손익분기 매도가</div><div class="v">${esc(money(plan.breakEvenSalePrice))}</div></div>
     `;
