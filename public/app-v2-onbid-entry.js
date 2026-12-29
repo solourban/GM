@@ -438,9 +438,16 @@
 
   async function loadConfig() {
     try {
-      const res = await fetch('/api/config', { headers: { Accept: 'application/json' } });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || data.ok === false) throw new Error(data.error || '설정 상태 조회 실패');
+      let data;
+      const http = window.__auctionHttp;
+      if (http?.fetchConfig) {
+        data = await http.fetchConfig();
+      } else {
+        const res = await fetch('/api/config', { headers: { Accept: 'application/json' } });
+        data = await res.json().catch(() => ({}));
+        if (!res.ok || data.ok === false) throw new Error(data.error || '설정 상태 조회 실패');
+      }
+      if (data.ok === false) throw new Error(data.error || '설정 상태 조회 실패');
       return data;
     } catch (error) {
       return { ok: false, error: clean(error.message || String(error)) };

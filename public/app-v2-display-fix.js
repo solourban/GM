@@ -190,19 +190,28 @@
     return uniqueList(items);
   }
 
+  function assumedInheritedPhrase(inheritedTotal) {
+    const total = Math.max(0, Number(inheritedTotal) || 0);
+    return total > 0 ? `입력 기준 인수 추정액 ${money(total)}을(를) 가정` : '인수금액을 0원으로 가정';
+  }
+
   function bidRangeMessage(report, lower, upper, base, inheritedTotal) {
     const level = report?.risk?.level || 'ok';
     if (!upper || upper <= 0) return '검토 가능한 상한가를 계산하지 못했습니다. 감정가와 최저가 정보를 다시 확인하세요.';
-    if (!isConfirmed(report)) return `미확인 항목이 있어 인수금액 0원을 가정한 참고 범위입니다. ${unconfirmedText(report)} 확인 후 다시 계산하세요.`;
+    if (!isConfirmed(report)) return `미확인 항목이 있어 ${assumedInheritedPhrase(inheritedTotal)}한 참고 범위입니다. ${unconfirmedText(report)} 확인 후 다시 계산하세요.`;
     if (level === 'danger') return '고위험 물건입니다. 이 범위는 자동 입찰 추천가가 아니라, 위험 반영 후 검토 상한선입니다.';
     if (inheritedTotal > 0) return '인수 추정금액이 있으므로 입찰가는 낙찰가가 아니라 실질 부담액 기준으로 판단해야 합니다.';
     if (base && upper < base) return '감정가 대비 할인 여지는 있으나, 시세·관리비·수리비·명도비를 별도로 반영해야 합니다.';
     return '입력값 기준으로 산출한 보수적 검토 범위입니다. 실제 입찰가는 시세와 경쟁률을 함께 봐야 합니다.';
   }
 
-  function fundingMessage(report, minTotal, upperTotal) {
+  function fundingMessage(report, minTotal, upperTotal, inheritedTotal = 0) {
     const level = report?.risk?.level || 'ok';
-    if (!isConfirmed(report)) return `미확인 항목이 있어 인수금액을 0원으로 가정한 참고 자금 추정입니다. ${unconfirmedText(report)} 확인 후 다시 계산하세요.`;
+    if (Math.max(0, Number(inheritedTotal) || 0) > 0) {
+      if (!isConfirmed(report)) return `미확인 항목이 있어 ${assumedInheritedPhrase(inheritedTotal)}한 참고 자금 추정입니다. ${unconfirmedText(report)} 확인 후 다시 계산하세요.`;
+    } else if (!isConfirmed(report)) {
+      return `미확인 항목이 있어 인수금액을 0원으로 가정한 참고 자금 추정입니다. ${unconfirmedText(report)} 확인 후 다시 계산하세요.`;
+    }
     if (level === 'danger') return '고위험 물건은 보증금만 준비해서는 부족합니다. 인수 가능 금액, 명도비, 수리비까지 별도 예비비를 두고 검토하세요.';
     if (upperTotal > minTotal) return '최저가 기준과 검토상한 기준의 필요자금 차이가 있습니다. 실제 입찰가를 정한 뒤 보증금과 잔금 일정을 다시 계산하세요.';
     return '입찰보증금은 최소 준비금일 뿐입니다. 낙찰 후 잔금, 취득세, 법무비, 관리비, 명도비용을 별도로 확인하세요.';
@@ -342,7 +351,7 @@
     const bidDeposit = minBidDeposit;
     const minTotal = minBid + inheritedTotal;
     const upperTotal = upper + inheritedTotal;
-    const cashMessage = fundingMessage(report, minTotal, upperTotal);
+    const cashMessage = fundingMessage(report, minTotal, upperTotal, inheritedTotal);
     const confirmedFunding = isConfirmed(report);
     const cashTone = !confirmedFunding || report.risk?.level === 'danger' || upperTotal > minTotal ? 'warn' : 'neutral';
 

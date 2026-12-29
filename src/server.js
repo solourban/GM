@@ -149,40 +149,62 @@ const { parseAuctionDocument } = require('./documentParser');
 const RATE_LIMIT_WINDOW_MS = 60_000;
 const RATE_LIMIT_MAX = Number(process.env.RATE_LIMIT_MAX || 30);
 const DATE_RATE_LIMIT_MAX = Number(process.env.DATE_RATE_LIMIT_MAX || 90);
+// 설정·정적 조회는 넉넉하게, 문서분석은 조회와 분리된 버킷으로 센다.
+const STATIC_RATE_LIMIT_MAX = Number(process.env.STATIC_RATE_LIMIT_MAX || 240);
+const DOC_RATE_LIMIT_MAX = Number(process.env.DOC_RATE_LIMIT_MAX || 40);
 const apiHits = new Map();
 
 function clientIp(req) {
   return req.ip || req.socket.remoteAddress || 'unknown';
 }
 
-function rateLimitMax(req) {
-  if (req.path === '/date/recommendations' || req.path === '/recommendations/by-date') {
-    return Math.max(RATE_LIMIT_MAX, DATE_RATE_LIMIT_MAX);
-  }
+function rateLimitBucket(req) {
+  const p = String(req.path || '');
+  if (['/config', '/version', '/readiness', '/data-sources', '/courts', '/health', '/kakao/maps-sdk.js'].includes(p)) return 'static';
+  if (p === '/analyze/pdf' || p === '/analyze/text') return 'doc';
+  if (p === '/analyze') return 'analyze';
+  if (p === '/date/recommendations' || p === '/recommendations/by-date') return 'date';
+  return 'lookup';
+}
+
+function rateLimitMax(bucket) {
+  if (bucket === 'static') return STATIC_RATE_LIMIT_MAX;
+  if (bucket === 'doc') return DOC_RATE_LIMIT_MAX;
+  if (bucket === 'analyze') return Math.max(RATE_LIMIT_MAX, DOC_RATE_LIMIT_MAX);
+  if (bucket === 'date') return Math.max(RATE_LIMIT_MAX, DATE_RATE_LIMIT_MAX);
   return RATE_LIMIT_MAX;
 }
 
 function rateLimit(req, res, next) {
   const now = Date.now();
   const ip = clientIp(req);
-  const bucket = apiHits.get(ip) || [];
+  const bucketName = rateLimitBucket(req);
+  const key = `${ip}|${bucketName}`;
+  const bucket = apiHits.get(key) || [];
   const recent = bucket.filter((ts) => now - ts < RATE_LIMIT_WINDOW_MS);
-  recent.push(now);
-  // 비정상 트래픽으로 IP 버킷이 무한히 커지지 않도록 상한을 둔다.
-  if (apiHits.size < 10_000 || apiHits.has(ip)) apiHits.set(ip, recent);
-
-  if (recent.length > rateLimitMax(req)) {
-    return res.status(429).json(errorBody(req, '요청이 너무 많습니다. 잠시 후 다시 시도해주세요.'));
+  const max = rateLimitMax(bucketName);
+  if (recent.length >= max) {
+    const oldest = recent[0] ?? now;
+    const retryAfterSeconds = Math.max(1, Math.ceil((oldest + RATE_LIMIT_WINDOW_MS - now) / 1000));
+    res.set('Retry-After', String(retryAfterSeconds));
+    return res.status(429).json(errorBody(req, `요청이 너무 많습니다. 약 ${retryAfterSeconds}초 후 다시 시도해주세요.`, {
+      reasonCode: 'RATE_LIMITED',
+      retryAfterSeconds,
+      bucket: bucketName,
+    }));
   }
+  recent.push(now);
+  // 비정상 트래픽으로 IP·버킷이 무한히 커지지 않도록 상한을 둔다.
+  if (apiHits.size < 10_000 || apiHits.has(key)) apiHits.set(key, recent);
   return next();
 }
 
 setInterval(() => {
   const now = Date.now();
-  for (const [ip, hits] of apiHits.entries()) {
+  for (const [key, hits] of apiHits.entries()) {
     const recent = hits.filter((ts) => now - ts < RATE_LIMIT_WINDOW_MS);
-    if (recent.length) apiHits.set(ip, recent);
-    else apiHits.delete(ip);
+    if (recent.length) apiHits.set(key, recent);
+    else apiHits.delete(key);
   }
 }, RATE_LIMIT_WINDOW_MS).unref?.();
 

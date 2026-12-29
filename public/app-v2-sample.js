@@ -131,8 +131,9 @@
       items: SAMPLE_ITEMS.map((row) => ({ ...row })),
       objects: SAMPLE_ITEMS.map((row) => ({ ...row })),
       schedule: [[item.saleDate, '10:00', '제101호 법정', '매각기일', '', `${item.minPrice.toLocaleString('ko-KR')}원`, item.itemNo]],
+      // 임차인 수를 시나리오와 통일한다: 1번(확인 완료·임차인 없음)=0명, 2번=1명, 3번(미확인)=0명
       interested: [
-        { type: '임차인', name: '샘플 임차인', seq: 1 },
+        ...(item.itemNo === '2' ? [{ type: '임차인', name: '샘플 임차인', seq: 1 }] : []),
         { type: '근저당권자', name: '샘플은행', seq: 2 },
         { type: '소유자', name: '샘플 소유자', seq: 3 },
       ],

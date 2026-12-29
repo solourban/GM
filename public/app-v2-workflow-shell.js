@@ -277,10 +277,21 @@
     return '-';
   }
 
+  // 상단 요약에 현재 물건번호(#N)를 항상 표시한다(미선택 다물건이면 미선택/개수).
+  function itemNoSummary() {
+    const raw = appState()?.raw || {};
+    const selected = clean(raw.selectedItemNo || raw.basic?.['물건번호'] || '');
+    const count = Number(raw.itemCount || (Array.isArray(raw.items) ? raw.items.length : 0)) || 0;
+    if (selected) return count > 1 ? `#${selected} / ${count}개` : `#${selected}`;
+    if (count > 1) return `미선택 / ${count}개`;
+    return '-';
+  }
+
   function summaryData() {
     return [
       { label: '법원', value: valueFromBasic(['법원', '법원명'], ['court', 'requestedCourt']) },
       { label: '사건', value: valueFromBasic(['사건번호', '사건'], ['caseNo']) },
+      { label: '물건번호', value: itemNoSummary() },
       { label: '매각기일', value: valueFromBasic(['매각기일', '기일']) },
       { label: '최저가', value: valueFromBasic(['최저매각가격', '최저가']) },
       { label: '물건종별', value: valueFromBasic(['물건종별', '용도']) },

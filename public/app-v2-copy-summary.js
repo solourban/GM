@@ -505,7 +505,8 @@
     const plannedBidDepositBasis = minBid > 0 ? minBid : plannedBid;
     const plannedBidDeposit = bidPlan?.bidDeposit ?? Math.round(plannedBidDepositBasis * plannedBidDepositRate / 100);
     const bidDepositBasisLabel = bidPlan?.bidDepositBasisSource || (minBid > 0 ? '최저매각가격' : '입찰 예정가(최저가 없음)');
-    const profitGrade = bidPlan?.expectedSalePrice && bidPlan?.afterTaxProfit != null
+    const gradeAllowed = !(report?.confirmation && report.confirmation.confirmed !== true);
+    const profitGrade = gradeAllowed && bidPlan?.expectedSalePrice && bidPlan?.afterTaxProfit != null
       ? (window.__auctionBidPlan?.profitGradeFor?.(bidPlan.afterTaxProfit) || null)
       : null;
     const plannedTotal = bidPlan?.totalBurden ?? plannedBid + inheritedTotal;

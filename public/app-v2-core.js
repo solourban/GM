@@ -436,14 +436,124 @@
     return option.value;
   }
 
+  // ── 설정·법원 목록 캐시 & 429(Retry-After) 안내 공통 헬퍼 ──────────────────
+  // /api/config·/api/courts 같은 정적·준정적 응답을 세션에 캐시해 탭 이동·샘플 전환마다 다시 부르지 않는다.
+  const CONFIG_CACHE_KEY = 'auction-note:v2:config-cache';
+  const CONFIG_CACHE_TTL_MS = 5 * 60 * 1000;
+  const COURTS_CACHE_KEY = 'auction-note:v2:courts-cache';
+  const COURTS_CACHE_TTL_MS = 30 * 60 * 1000;
+  let configMemory = null;
+  let configInflight = null;
+  let courtsMemory = null;
+  let courtsInflight = null;
+
+  function readSessionJson(key) {
+    try {
+      const raw = sessionStorage.getItem(key);
+      return raw ? JSON.parse(raw) : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function writeSessionJson(key, value) {
+    try { sessionStorage.setItem(key, JSON.stringify(value)); } catch (_) {}
+  }
+
+  function retryAfterSecondsFrom(response, data) {
+    const fromBody = Number(data?.retryAfterSeconds);
+    if (Number.isFinite(fromBody) && fromBody > 0) return Math.ceil(fromBody);
+    const header = response?.headers?.get?.('Retry-After');
+    const fromHeader = Number(header);
+    if (Number.isFinite(fromHeader) && fromHeader > 0) return Math.ceil(fromHeader);
+    return 0;
+  }
+
+  function rateLimitMessage(response, data, fallback) {
+    if (response?.status === 429 || data?.reasonCode === 'RATE_LIMITED') {
+      const sec = retryAfterSecondsFrom(response, data);
+      return sec > 0
+        ? `요청이 너무 많습니다. 약 ${sec}초 후 다시 시도해주세요.`
+        : '요청이 너무 많습니다. 잠시 후 다시 시도해주세요.';
+    }
+    return clean(data?.error || data?.message || fallback || '요청에 실패했습니다.');
+  }
+
+  async function fetchConfigCached(force = false) {
+    if (!force) {
+      if (configMemory && Date.now() - configMemory.at < CONFIG_CACHE_TTL_MS) return configMemory.data;
+      const cached = readSessionJson(CONFIG_CACHE_KEY);
+      if (cached?.data && Date.now() - Number(cached.at || 0) < CONFIG_CACHE_TTL_MS) {
+        configMemory = cached;
+        return cached.data;
+      }
+    }
+    if (configInflight) return configInflight;
+    configInflight = (async () => {
+      try {
+        const res = await fetch('/api/config', { headers: { Accept: 'application/json' } });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          const err = new Error(rateLimitMessage(res, data, '설정을 불러오지 못했습니다.'));
+          err.status = res.status;
+          err.response = data;
+          err.retryAfterSeconds = retryAfterSecondsFrom(res, data);
+          throw err;
+        }
+        configMemory = { at: Date.now(), data };
+        writeSessionJson(CONFIG_CACHE_KEY, configMemory);
+        return data;
+      } finally {
+        configInflight = null;
+      }
+    })();
+    return configInflight;
+  }
+
+  async function fetchCourtsCached(force = false) {
+    if (!force) {
+      if (courtsMemory && Date.now() - courtsMemory.at < COURTS_CACHE_TTL_MS) return courtsMemory.data;
+      const cached = readSessionJson(COURTS_CACHE_KEY);
+      if (cached?.data && Date.now() - Number(cached.at || 0) < COURTS_CACHE_TTL_MS) {
+        courtsMemory = cached;
+        return cached.data;
+      }
+    }
+    if (courtsInflight) return courtsInflight;
+    courtsInflight = (async () => {
+      try {
+        const res = await fetch('/api/courts', { headers: { Accept: 'application/json' } });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          const err = new Error(rateLimitMessage(res, data, '법원 목록을 불러오지 못했습니다.'));
+          err.status = res.status;
+          err.response = data;
+          err.retryAfterSeconds = retryAfterSecondsFrom(res, data);
+          throw err;
+        }
+        courtsMemory = { at: Date.now(), data };
+        writeSessionJson(COURTS_CACHE_KEY, courtsMemory);
+        return data;
+      } finally {
+        courtsInflight = null;
+      }
+    })();
+    return courtsInflight;
+  }
+
+  window.__auctionHttp = {
+    fetchConfig: fetchConfigCached,
+    fetchCourts: fetchCourtsCached,
+    retryAfterSecondsFrom,
+    rateLimitMessage,
+  };
+
   async function loadCourts() {
     const select = $('jiwonNmV2');
     if (!select || select.options.length) return;
     const fallback = ['서울중앙지방법원','서울동부지방법원','서울서부지방법원','서울남부지방법원','서울북부지방법원','수원지방법원','인천지방법원','대전지방법원','천안지원','청주지방법원','부산지방법원','대구지방법원','광주지방법원','전주지방법원','제주지방법원'];
     try {
-      const res = await fetch('/api/courts');
-      if (!res.ok) throw new Error('court-list-unavailable');
-      const data = await res.json();
+      const data = await fetchCourtsCached();
       const courts = Array.isArray(data.courts) ? data.courts.map((x) => x.name) : fallback;
       state.courtOptions = courts;
       state.courtSupportCount = Number(data.count || courts.length || 0);
@@ -605,7 +715,9 @@
         state.fetchReasonCode = clean(data.reasonCode || data?.raw?.reasonCode || '');
         state.fetchFallback = data.fallback || data?.raw?.fallback || null;
         state.fetchBlocked = Boolean(data.blocked || rawStatus === 'blocked' || state.fetchReasonCode === 'IPCHECK_FALSE');
-        throw new Error(data.error || data?.raw?.error || data.detail || '조회에 실패했습니다.');
+        throw new Error(window.__auctionHttp?.rateLimitMessage
+          ? window.__auctionHttp.rateLimitMessage(res, data, data?.raw?.error || data.detail || '조회에 실패했습니다.')
+          : (data.error || data?.raw?.error || data.detail || '조회에 실패했습니다.'));
       }
       state.status = 'success';
       state.raw = data.raw;
@@ -1222,7 +1334,9 @@
     try {
       const res = await fetch('/api/analyze', { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ raw: state.raw, manual: manualForAnalyze(), region: state.region || 'other' }) });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data.ok) throw new Error(data.error || data.detail || '권리분석에 실패했습니다.');
+      if (!res.ok || !data.ok) throw new Error(window.__auctionHttp?.rateLimitMessage
+        ? window.__auctionHttp.rateLimitMessage(res, data, data.detail || '권리분석에 실패했습니다.')
+        : (data.error || data.detail || '권리분석에 실패했습니다.'));
       state.report = data.report;
       state.reportAt = new Date().toLocaleString('ko-KR');
       state.analyzeError = '';

@@ -825,6 +825,17 @@
     `;
   }
 
+  function renderSampleNotice() {
+    return `
+      <section class="v2-result-card" id="${CARD_ID}" data-molit-sample="1">
+        <span class="v2-badge">실거래가 참고지표</span>
+        <h3>체험용 샘플 — 실거래가 API를 호출하지 않습니다</h3>
+        <p class="v2-note">샘플은 실제 주소가 아니어서 국토부 실거래가·거래 활발도 API를 호출하지 않습니다. 실제 물건을 조회하면 법정동코드 기준으로 자동으로 실거래가를 확인합니다.</p>
+        <div class="v2-molit-activity-wrap" id="v2MolitActivity"><p class="v2-note">샘플 모드에서는 거래 활발도 조회를 생략합니다.</p></div>
+      </section>
+    `;
+  }
+
   function renderUmdFilter(data) {
     const list = Array.isArray(data?.umdList) ? data.umdList : [];
     if (list.length < 2) return '';
@@ -1192,6 +1203,18 @@
       lastInsertedHtml = '';
       lastActivity = null;
       activityPendingKey = '';
+      return;
+    }
+
+    // 체험용 샘플은 외부 실거래가 API를 호출하지 않는다.
+    if (state.raw.sample === true) {
+      const sampleKey = `sample::${key}`;
+      if (existing && lastKey === sampleKey) return;
+      clearTradeResult();
+      lastActivity = null;
+      activityPendingKey = '';
+      insertAfterAnchor(renderSampleNotice());
+      lastKey = sampleKey;
       return;
     }
 

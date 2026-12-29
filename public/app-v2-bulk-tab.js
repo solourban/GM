@@ -259,8 +259,10 @@
     if (state.courts.length) return state.courts;
     const fallback = ['서울중앙지방법원', '서울동부지방법원', '서울서부지방법원', '서울남부지방법원', '서울북부지방법원', '수원지방법원', '인천지방법원', '대전지방법원', '천안지원', '청주지방법원', '부산지방법원', '대구지방법원', '광주지방법원', '전주지방법원', '제주지방법원'];
     try {
-      const res = await fetch('/api/courts', { headers: { Accept: 'application/json' } });
-      const data = await res.json().catch(() => ({}));
+      const http = window.__auctionHttp;
+      const data = http?.fetchCourts
+        ? await http.fetchCourts()
+        : await (await fetch('/api/courts', { headers: { Accept: 'application/json' } })).json();
       const courts = Array.isArray(data.courts) ? data.courts.map((item) => clean(item.name || item)).filter(Boolean) : [];
       state.courts = courts.length ? courts : fallback;
     } catch (_) {

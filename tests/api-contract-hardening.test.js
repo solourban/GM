@@ -28,7 +28,13 @@ requireIncludes("handleDateRecommendations(req, res, 'date/recommendations')", '
 requireIncludes('const { debug, ...publicResult } = result', 'date recommendation debug stripping');
 requireIncludes('const DATE_RATE_LIMIT_MAX', 'date recommendation route-specific rate limit');
 requireIncludes('function rateLimitMax', 'route-aware API rate limit helper');
-requireIncludes("req.path === '/date/recommendations' || req.path === '/recommendations/by-date'", 'date recommendation rate limit routes');
+requireIncludes('function rateLimitBucket', 'rate limit bucket separation helper');
+requireIncludes("['/config', '/version', '/readiness', '/data-sources', '/courts', '/health', '/kakao/maps-sdk.js'].includes(p)", 'static config read-only bucket');
+requireIncludes('const STATIC_RATE_LIMIT_MAX', 'static bucket limit');
+requireIncludes('const DOC_RATE_LIMIT_MAX', 'document analysis bucket limit');
+requireIncludes("p === '/date/recommendations' || p === '/recommendations/by-date'", 'date recommendation rate limit routes');
+requireIncludes("res.set('Retry-After'", '429 Retry-After header');
+requireIncludes('retryAfterSeconds', '429 retry-after seconds in body');
 requireIncludes('res.json({ ok: true, result, report: result, requestId: req.requestId })', 'analyze report alias');
 requireIncludes('async function handleMolitTrades', 'shared MOLIT trades handler');
 requireIncludes("app.get('/api/molit/apt-trades'", 'MOLIT apartment compatibility route');

@@ -62,14 +62,49 @@
 - `focusWorkflowCard(stepId, cardId)`로 모든 단계 CTA가 대상 워크플로 탭을 실제 활성화한 뒤 해당 카드로 이동하게 했다(`입찰가·자금 계산 보기` → 입찰가 단계 첫 카드, `필수 문서 확인 보기` → 리스크 단계 문서 카드, `결과 영역 보기` → 리스크 단계).
 - Playwright로 데스크톱·모바일 모두 검증.
 
+## 추가 QA 반영 (12/29 20:10 — P0 1~3, P1 4~6)
+
+### P0 1. 샘플 3번(미확인) 추천 표현 숨김
+- 가정 시뮬레이션 숫자(세후수익·수익률·최대 응찰가)는 유지하되, 미확인 항목(`confirmation.confirmed !== true`)이 있으면 `profitGrade`(우수·양호·애매·적자), 투자대비 수익률 강조 등급, 시뮬레이터 `목표 충족` 태그, `최대 응찰가(진입 가능)` 라벨을 숨긴다.
+  - 최대 응찰가 라벨은 `최대 응찰가(참고값 · 가정 시뮬레이션)`으로 바뀌고, 경고·안내 메시지에 `추천 등급 아님`을 명시한다.
+  - 종합판단·복사 요약·오늘의 PICK의 수익 등급도 미확인 시 숨긴다.
+- 인수금액 가정 문구를 실제 산식과 같은 값으로 통일: `인수금액을 0원으로 가정`(인수 0원일 때) 또는 `입력 기준 인수 추정액 N원 (입찰 예정가 ... 기준 재계산)을(를) 가정`.
+
+### P0 2. 샘플 2번 인수 가정 문구 ↔ 산식 통일 + 입찰가 연동
+- 가격·자금 카드(`app-v2-display-fix.js`) 문구가 실제 `report.inherited.total`(46,115,000원)을 명시하도록 수정(‘인수 0원 가정’ 문구 제거).
+- **입찰가 연동**: `recomputeAllocationAtBid(report, bid)`로 서버 `simulateBaedang`·`calculateInherited`와 같은 규칙을 입찰 예정가 기준으로 다시 계산한다. 입찰 예정가가 오르면 배당이 늘고 대항력 임차인 미배당 인수금액이 줄어든다(샘플 2번: 220,500,000원 → 인수 46,115,000원, 300,000,000원 → 임차인 260,000,000원 전액 배당·인수 0원). 실질부담·양도세 취득가액·최대 응찰가 역산·종합판단이 모두 이 값으로 계산된다.
+- 회귀 테스트: 입찰가 5구간에서 인수금액 비증가, 배당 내역(임차인 우선변제 213,885,000원 → 260,000,000원), 실질부담 변화.
+
+### P0 3. 신뢰도 카드 지표 분리
+- `권리분석`(확인) 체크를 없애고 **`분석 실행 완료`**(report 존재·위험도 분석 유무)와 **`자료 검증 완료`**(confirmation.confirmed)를 별도 지표로 분리했다.
+- 미확인 상태에서는 자료 검증 = `미확인(미완료)`, 신뢰도는 `높음`을 주지 않고(최대 `보통`) 문구에 자료 검증 미완료를 명시한다.
+
+### P1 4. 리스크 탭 CTA
+- 이미 P1 11번에서 구현(`focusWorkflowCard`) — 입찰가 탭 활성화 + 첫 카드 스크롤을 Playwright(모바일·데스크톱)로 검증했다.
+
+### P1 5. 샘플 1번 임차인 수 통일 + 상단 요약 물건번호
+- 샘플 `interested`를 시나리오와 맞춰 1번 0명(확인 완료·임차인 없음), 2번 1명, 3번 0명으로 수정 → 기본정보와 권리분석의 임차인 수 일치.
+- 워크플로 상단 요약(`summaryData`)에 **물건번호** 항목을 항상 표시(`#1 / 3개`, 미선택 다물건은 `미선택 / N개`).
+
+### P1 6. HTTP 429 완화·설정 캐시·재시도 시간 표시
+1. **샘플 경로 외부 호출 생략**: 샘플은 지오코딩·카카오 지도·주변시설(`app-v2-location.js`)과 국토부 실거래가·거래 활발도(`app-v2-molit-trades.js`)를 호출하지 않고 안내 카드만 표시한다.
+2. **클라이언트 캐시**: `app-v2-core.js`의 `window.__auctionHttp`에 `/api/config`(5분·세션 캐시, inflight 공유)와 `/api/courts`(30분·세션 캐시)를 추가하고 온비드 설정·서비스 상태·지도 설정·일괄조회 법원 목록·검색 법원 목록이 이를 사용한다.
+3. **서버 버킷 분리**: `static`(`/config`·`/version`·`/readiness`·`/data-sources`·`/courts`·`/health`, 기본 240/분), `doc`(`/analyze/pdf`·`/analyze/text`, 기본 40/분), `analyze`(`/analyze`, 기본 40/분), `date`(기존 90/분), `lookup`(그 외, 기존 30/분).
+4. **429 안내**: 서버 429 응답에 `Retry-After` 헤더·`retryAfterSeconds`·`reasonCode: RATE_LIMITED`을 담고 메시지를 `요청이 너무 많습니다. 약 N초 후 다시 시도해주세요.`로 바꿨다. 클라이언트(사건 조회·권리분석·문서 분석)는 이 값을 읽어 화면에 재시도 가능 시간을 표시한다.
+
 ## 검증
 
-- `npm test` 전체 통과 (`tests/p1-batch-onbid-nav.test.js` 추가, `test:property-type-filters`·`test:home-layout`의 구 CTA/필터 문자열 가드 갱신)
-- Playwright 로컬 서버(대법원 실응답 축약 fixture · 국토부 mock · 온비드 mock): 데스크톱 1280×900 + 모바일 390×844 **56/56 PASS**, 콘솔 에러 0(의도한 502 실패 주입 1건 제외), 가로 오버플로 0
-- 스크린샷: `browser/pr56_batch_results_mobile.png`, `pr56_nonapt_market_mobile.png`, `pr56_zero_trades_actions_mobile.png`, `pr56_onbid_status_mobile.png`, `pr56_onbid_ok_mobile.png`, `pr56_tab_switch_cta_mobile.png`, `pr56_batch_results_desktop.png`, `pr56_tab_switch_onbid_desktop.png`
+- `npm test` 전체 통과 (`tests/p1-batch-onbid-nav.test.js`, `tests/p1-followup-qa.test.js` 추가, `test:property-type-filters`·`test:home-layout`·`test:api-contract-hardening`·`test:server-api-hardening`의 구 가드 갱신)
+- Playwright 로컬 서버(대법원 실응답 축약 fixture · 국토부 mock · 온비드 mock):
+  - P1 7~11: 데스크톱 1280×900 + 모바일 390×844 **56/56 PASS**
+  - 추가 QA P0 1~3·P1 4~6: 모바일 390×844 + 데스크톱 1280×900 **38/38 PASS**
+  - 콘솔 에러 0(의도한 502·429 주입 네트워크 로그 제외), 가로 오버플로 0
+- 스크린샷: `browser/pr56_batch_results_mobile.png`, `pr56_nonapt_market_mobile.png`, `pr56_zero_trades_actions_mobile.png`, `pr56_onbid_status_mobile.png`, `pr56_onbid_ok_mobile.png`, `pr56_tab_switch_cta_mobile.png`, `pr56_batch_results_desktop.png`, `pr56_tab_switch_onbid_desktop.png`, `pr56_sample3_unconfirmed_bid_mobile.png`, `pr56_sample3_confidence_mobile.png`, `pr56_sample2_bid_inherited_mobile.png`, `pr56_429_retry_after_mobile.png`, `pr56_sample1_confirmed_bid_desktop.png`
 
 ## 한계 / 미검증
 
 - 실제 온비드 API의 502 지속 여부·복구 시점은 외부 상태라 로컬에서는 502 응답을 주입해 검증했다.
 - 물건종별 코드표는 확인된 코드(아파트·연립·다세대·근린생활시설·대지·토지 등)만 매핑했고, 나머지 세부 코드는 기존처럼 `건물`/`부동산`으로 둔다.
 - 거래 표본 0건 액션 버튼은 테스트에서 0건 응답을 주입해 재조회 요청(기간 확대=더 오래된 계약월, 단지명 필터 해제=aptName 없음)까지 확인했다.
+- 배당·인수금액 입찰가 연동은 브라우저에서 서버 `simulateBaedang`/`calculateInherited` 규칙을 그대로 옮긴 `recomputeAllocationAtBid`로 계산한다. 최저가 기준 재계산값이 서버 권리분석 값과 일치하는 것은 테스트로 확인했고, `배당·인수금액 계산 근거` 카드 자체는 기존처럼 최저가 기준으로 표시한다(입찰가 기준 값은 입찰가 카드·종합판단 카드에 표시).
+- 429 완화는 로컬 서버 환경변수 기본값 기준으로 검증했다(배포 환경 변수가 다르면 한도가 달라질 수 있음).

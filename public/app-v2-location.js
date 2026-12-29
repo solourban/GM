@@ -221,9 +221,10 @@
 
   function getMapConfig() {
     if (!mapConfigPromise) {
-      mapConfigPromise = fetch('/api/config', { cache: 'no-store' })
-        .then((res) => res.json())
-        .catch(() => ({ ok: false }));
+      const http = window.__auctionHttp;
+      mapConfigPromise = (http?.fetchConfig
+        ? http.fetchConfig().catch(() => ({ ok: false }))
+        : fetch('/api/config', { cache: 'no-store' }).then((res) => res.json()).catch(() => ({ ok: false })));
     }
     return mapConfigPromise;
   }
@@ -816,6 +817,20 @@
     `;
   }
 
+  function renderSampleNotice() {
+    return `
+      <section class="v2-result-card v2-location-card" id="${CARD_ID}" data-case-key="${esc(rawCaseKey())}" data-location-state="sample">
+        <span class="v2-badge">입지·주변시설</span>
+        <h3>체험용 샘플 — 주소 좌표 변환을 생략합니다</h3>
+        <p class="v2-note">샘플은 실제 주소가 아니어서 주소 좌표 변환(지오코딩)·지도·주변시설 API를 호출하지 않습니다. 실제 물건을 조회하면 주소로 좌표와 주변시설을 확인합니다.</p>
+        <div class="v2-grid compact">
+          <div class="v2-info"><div class="k">샘플 주소</div><div class="v">${esc(addressCandidates()[0] || '-')}</div></div>
+          <div class="v2-info"><div class="k">외부 API 호출</div><div class="v">생략(샘플)</div></div>
+        </div>
+      </section>
+    `;
+  }
+
   function insertAfterAnchor(html) {
     const existing = document.getElementById(CARD_ID);
     const anchor = findAnchor();
@@ -877,6 +892,17 @@
       return;
     }
     if (key === pendingKey) return;
+
+    // 체험용 샘플은 주소가 가짜이므로 주소 좌표 변환·카카오 지도·주변시설 API를 호출하지 않는다.
+    if (state.raw.sample === true) {
+      const sampleKey = `sample::${key}`;
+      if (existing && lastKey === sampleKey) return;
+      clearLocationResult();
+      pendingKey = '';
+      lastKey = sampleKey;
+      await commitWhenScrollIdle(renderSampleNotice());
+      return;
+    }
 
     const cached = loadCachedLocation();
     if (!existing && cached) {
