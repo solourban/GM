@@ -22,6 +22,10 @@
       #${CARD_ID}.v2-location-loading { min-height:1040px; }
       #${CARD_ID} .v2-location-map-reserve { min-height:820px; margin-top:14px; border:1px solid var(--line); border-radius:18px; background:var(--bg); }
       #${CARD_ID} .v2-map-card { position:relative; }
+      #${CARD_ID} .v2-location-head-actions { display:flex; flex-wrap:wrap; align-items:stretch; gap:8px; margin:0; }
+      #${CARD_ID} .v2-location-head-actions > *, #${CARD_ID} .v2-map-action-row > * { min-height:42px; display:inline-flex; align-items:center; justify-content:center; text-align:center; text-decoration:none; white-space:nowrap; word-break:keep-all; line-height:1.2; }
+      #${CARD_ID} .v2-map-action-row { display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); align-items:stretch; gap:8px; margin:0; }
+      #${CARD_ID} .v2-map-action-row > * { width:100%; min-width:0; padding:0 8px; font-size:13px; }
       #${CARD_ID} .v2-map-card-head { display:flex; justify-content:space-between; align-items:center; gap:12px; padding:12px 14px; border-bottom:1px solid var(--line); flex-wrap:wrap; }
       #${CARD_ID} .v2-map-card-head .v2-cta-row { margin:0; }
       #${CARD_ID} .v2-map-status-text { display:block; margin-top:4px; color:var(--ink-3); font-size:12px; line-height:1.45; }
@@ -40,15 +44,14 @@
         #${CARD_ID}.v2-location-loading { min-height:1460px; }
         #${CARD_ID} .v2-location-map-reserve { min-height:1240px; }
         #${CARD_ID} .v2-map-card-head { align-items:flex-start; flex-direction:column; }
+        #${CARD_ID} .v2-location-head-actions { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); width:100%; gap:8px; }
+        #${CARD_ID} .v2-location-head-actions > * { width:100%; min-width:0; padding:0 8px; font-size:13px; }
+        #${CARD_ID} .v2-map-action-row { grid-template-columns:repeat(2, minmax(0, 1fr)); width:100%; gap:8px; }
+        #${CARD_ID} .v2-map-action-row > :first-child { grid-column:1 / -1; }
         #${CARD_ID} .v2-map-card-head .v2-cta-row { width:100%; }
-        #${CARD_ID} .v2-map-card-head .v2-secondary-btn,
-        #${CARD_ID} .v2-map-card-head .v2-small-btn { flex:1 1 120px; justify-content:center; }
         #${CARD_ID} .v2-map-watchdog { margin:10px; flex-direction:column; align-items:stretch; }
-        #${CARD_ID} .v2-map-fallback-actions { align-items:flex-start; flex-direction:column; }
-        #${CARD_ID} .v2-map-fallback-actions .v2-secondary-btn,
-        #${CARD_ID} .v2-map-fallback-actions .v2-small-btn,
-        #${CARD_ID} .v2-map-watchdog .v2-secondary-btn,
-        #${CARD_ID} .v2-map-watchdog .v2-small-btn { width:100%; justify-content:center; }
+        #${CARD_ID} .v2-map-fallback-actions { align-items:stretch; flex-direction:column; }
+        #${CARD_ID} .v2-map-watchdog .v2-cta-row { width:100%; }
         #${CARD_ID} [data-nearby-summary] { min-height:0; }
       }
     `;
@@ -235,10 +238,10 @@
   function mapActionLinks(target) {
     const { mapUrl, searchUrl } = mapActionUrls(target);
     return `
-      <div class="v2-cta-row">
+      <div class="v2-cta-row v2-map-action-row">
         <button class="v2-small-btn" type="button" data-map-relayout>지도 다시 맞춤</button>
-        ${mapUrl ? `<a class="v2-secondary-btn" href="${esc(mapUrl)}" target="_blank" rel="noopener noreferrer" style="display:inline-flex;align-items:center;text-decoration:none;">카카오맵에서 보기</a>` : ''}
-        ${searchUrl ? `<a class="v2-small-btn" href="${esc(searchUrl)}" target="_blank" rel="noopener noreferrer" style="display:inline-flex;align-items:center;text-decoration:none;">주소 검색</a>` : ''}
+        ${mapUrl ? `<a class="v2-secondary-btn" href="${esc(mapUrl)}" target="_blank" rel="noopener noreferrer">카카오맵에서 보기</a>` : ''}
+        ${searchUrl ? `<a class="v2-small-btn" href="${esc(searchUrl)}" target="_blank" rel="noopener noreferrer">주소 검색</a>` : ''}
       </div>
     `;
   }
@@ -780,9 +783,9 @@
             <h3>주소 좌표 변환 완료</h3>
             <p class="v2-note">카카오 REST API를 서버 프록시로 호출했습니다. API 키는 브라우저에 노출되지 않습니다.</p>
           </div>
-          <div class="v2-cta-row" style="margin-top:0;">
-            <a class="v2-secondary-btn" href="${esc(kakaoMapUrl)}" target="_blank" rel="noopener noreferrer" style="display:inline-flex;align-items:center;text-decoration:none;">카카오맵에서 보기</a>
-            <a class="v2-small-btn" href="${esc(kakaoSearchUrl)}" target="_blank" rel="noopener noreferrer" style="display:inline-flex;align-items:center;text-decoration:none;">주소 검색</a>
+          <div class="v2-cta-row v2-location-head-actions">
+            <a class="v2-secondary-btn" href="${esc(kakaoMapUrl)}" target="_blank" rel="noopener noreferrer">카카오맵에서 보기</a>
+            <a class="v2-small-btn" href="${esc(kakaoSearchUrl)}" target="_blank" rel="noopener noreferrer">주소 검색</a>
           </div>
         </div>
         ${renderMapPreview(doc, address)}

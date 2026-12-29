@@ -4,6 +4,8 @@
   const TRADE_STORAGE_KEY = 'auction-note:v2:molit-trades';
   const ACTIVITY_STORAGE_KEY = 'auction-note:v2:molit-activity';
   const ACTIVITY_AREA_PREFIX = 'auction-note:v2:molit-area:';
+  const ACTIVITY_SUBJECT_PREFIX = 'auction-note:v2:molit-subject:';
+  const ACTIVITY_UMD_PREFIX = 'auction-note:v2:molit-umd:';
   const BID_PLAN_STORAGE_PREFIX = 'auction-note:v2.2:bid-plan:';
   const ACTIVITY_MONTHS = 12;
   const ACTIVITY_THRESHOLD = 300;
@@ -413,6 +415,44 @@
     } catch (_) {}
   }
 
+  function readSessionSubject(caseKey) {
+    try {
+      const raw = sessionStorage.getItem(`${ACTIVITY_SUBJECT_PREFIX}${caseKey}`);
+      const parsed = raw ? JSON.parse(raw) : null;
+      return {
+        buildYear: clean(parsed?.buildYear || ''),
+        floor: clean(parsed?.floor || ''),
+      };
+    } catch (_) {
+      return { buildYear: '', floor: '' };
+    }
+  }
+
+  function saveSessionSubject(caseKey, patch) {
+    try {
+      const next = { ...readSessionSubject(caseKey), ...patch };
+      const hasValue = clean(next.buildYear) || clean(next.floor);
+      if (hasValue) sessionStorage.setItem(`${ACTIVITY_SUBJECT_PREFIX}${caseKey}`, JSON.stringify(next));
+      else sessionStorage.removeItem(`${ACTIVITY_SUBJECT_PREFIX}${caseKey}`);
+    } catch (_) {}
+  }
+
+  function readSessionUmd(lawdCd) {
+    try {
+      return sessionStorage.getItem(`${ACTIVITY_UMD_PREFIX}${lawdCd}`) || '';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  function saveSessionUmd(lawdCd, value) {
+    try {
+      const cleaned = clean(value);
+      if (cleaned) sessionStorage.setItem(`${ACTIVITY_UMD_PREFIX}${lawdCd}`, cleaned);
+      else sessionStorage.removeItem(`${ACTIVITY_UMD_PREFIX}${lawdCd}`);
+    } catch (_) {}
+  }
+
   function preferredTradeType() {
     const basic = basicInfo();
     const text = clean([basic['물건종별'], basic['물건명']].filter(Boolean).join(' '));
@@ -442,24 +482,40 @@
     return null;
   }
 
-  function readActivityCache(lawdCd) {
+  function readActivityCache(cacheKey) {
     try {
       const cached = JSON.parse(sessionStorage.getItem(ACTIVITY_STORAGE_KEY) || 'null');
-      if (!cached?.data || clean(cached.lawdCd) !== clean(lawdCd)) return null;
+      if (!cached?.data) return null;
+      if (clean(cached.cacheKey) !== clean(cacheKey)) return null;
       return cached.data;
     } catch (_) {
       return null;
     }
   }
 
-  function writeActivityCache(lawdCd, data) {
+  function writeActivityCache(cacheKey, data) {
     try {
-      sessionStorage.setItem(ACTIVITY_STORAGE_KEY, JSON.stringify({ lawdCd, savedAt: new Date().toISOString(), data }));
+      sessionStorage.setItem(ACTIVITY_STORAGE_KEY, JSON.stringify({ cacheKey, savedAt: new Date().toISOString(), data }));
     } catch (_) {}
   }
 
-  async function fetchActivity(lawdCd) {
+  function buildActivityQuery(lawdCd, subject = {}) {
     const params = new URLSearchParams({ lawdCd, months: String(ACTIVITY_MONTHS) });
+    if (clean(subject.umdNm)) params.set('umdNm', clean(subject.umdNm));
+    if (Number(subject.area) > 0) params.set('area', String(Number(subject.area)));
+    if (Number(subject.buildYear) > 0) params.set('buildYear', String(Math.round(Number(subject.buildYear))));
+    if (subject.floor !== '' && subject.floor !== null && subject.floor !== undefined && Number.isFinite(Number(subject.floor))) params.set('floor', String(Math.round(Number(subject.floor))));
+    if (clean(subject.similarType)) params.set('similarType', clean(subject.similarType));
+    if (clean(subject.aptName)) params.set('aptName', clean(subject.aptName));
+    return params;
+  }
+
+  function activityCacheKey(lawdCd, subject = {}) {
+    return buildActivityQuery(lawdCd, subject).toString();
+  }
+
+  async function fetchActivity(lawdCd, subject = {}) {
+    const params = buildActivityQuery(lawdCd, subject);
     const res = await fetch(`/api/molit/activity?${params.toString()}`);
     const data = await res.json().catch(() => ({}));
     if (!res.ok || data.error || data.ok === false) throw new Error(data.error || data.detail || '거래 활발도 조회에 실패했습니다.');
@@ -482,6 +538,13 @@
     return `<div class="v2-year-hint ${esc(hint.tone)}" data-year-hint="molit"><strong>${esc(hint.badge)}</strong><span>${esc(hint.text)}</span></div>`;
   }
 
+  function floorNumber(value) {
+    const text = clean(value).replace(/층$/, '');
+    if (!text) return '';
+    const n = Number(text.replace(/[^0-9.-]/g, ''));
+    return Number.isFinite(n) ? String(Math.round(n)) : '';
+  }
+
   function subjectContext() {
     const basic = basicInfo();
     const plan = loadBidPlanValues();
@@ -496,7 +559,32 @@
     const savedArea = areaNumber(readSessionArea(caseKey));
     const area = planArea > 0 ? planArea : savedArea;
     const areaSource = planArea > 0 ? '입찰가 계산 입력값' : (savedArea > 0 ? '직접 입력' : '');
-    return { priceWon, priceLabel, area, areaSource, planArea, caseKey };
+    // 건축년도·층: 기본정보에 있으면 우선 쓰고, 없으면 직접 입력값(세션 저장)을 쓴다.
+    const extra = readSessionSubject(caseKey);
+    const basicYearText = clean(basic['건축년도'] || basic['사용승인일'] || basic['사용년도'] || '');
+    const basicYearMatch = basicYearText.match(/(?:19|20)\d{2}/);
+    const basicYear = basicYearMatch ? basicYearMatch[0] : '';
+    const basicFloor = floorNumber(basic['층'] || basic['해당층'] || '');
+    const buildYear = basicYear || extra.buildYear;
+    const buildYearSource = basicYear ? '기본정보' : (extra.buildYear ? '직접 입력' : '');
+    const floor = basicFloor !== '' ? basicFloor : extra.floor;
+    const floorSource = basicFloor !== '' ? '기본정보' : (extra.floor !== '' ? '직접 입력' : '');
+    return {
+      priceWon, priceLabel, area, areaSource, planArea, caseKey,
+      buildYear, buildYearSource, floor, floorSource,
+    };
+  }
+
+  function activitySubjectParams(context) {
+    const preferred = preferredTradeType();
+    return {
+      umdNm: readSessionUmd(lawdCdFromLocation(loadLocation())),
+      area: context.area > 0 ? context.area : '',
+      buildYear: context.buildYear || '',
+      floor: context.floor !== '' ? context.floor : '',
+      similarType: preferred !== 'all' ? preferred : '',
+      aptName: candidateName(loadLocation()),
+    };
   }
 
   function nearShare(values, center, tolerance) {
@@ -539,14 +627,24 @@
 
   function renderMismatchControls() {
     const context = subjectContext();
-    if (context.planArea > 0) {
-      return `<p class="v2-note">이 물건 전용면적: ${context.planArea}㎡ (입찰가 계산 입력값)</p>`;
-    }
-    const value = context.area > 0 ? String(context.area) : '';
-    return `
+    const areaPart = context.planArea > 0
+      ? `<p class="v2-note">이 물건 전용면적: ${esc(context.planArea)}㎡ (입찰가 계산 입력값)</p>`
+      : `
       <label class="v2-field v2-molit-area-field">
         <span>이 물건 전용면적(㎡) — 미스매치 확인</span>
-        <input id="v2MolitAreaInput" class="v2-input" inputmode="decimal" placeholder="예: 49.5" value="${esc(value)}">
+        <input id="v2MolitAreaInput" class="v2-input" inputmode="decimal" placeholder="예: 49.5" value="${esc(context.area > 0 ? String(context.area) : '')}">
+      </label>
+    `;
+    const yearPlaceholder = context.buildYearSource === '기본정보' ? '기본정보 값 사용 중' : '예: 2016 (비우면 연식 조건 제외)';
+    const floorPlaceholder = context.floorSource === '기본정보' ? '기본정보 값 사용 중' : '예: 3 (비우면 층 조건 제외)';
+    return `${areaPart}
+      <label class="v2-field v2-molit-subject-field">
+        <span>이 물건 건축년도 — 유사 거래 연식 ±5년</span>
+        <input id="v2MolitBuildYearInput" class="v2-input" inputmode="numeric" placeholder="${esc(yearPlaceholder)}" value="${esc(context.buildYearSource === '기본정보' ? '' : context.buildYear || '')}" ${context.buildYearSource === '기본정보' ? 'disabled' : ''}>
+      </label>
+      <label class="v2-field v2-molit-subject-field">
+        <span>이 물건 층 — 유사 거래 층 ±1</span>
+        <input id="v2MolitFloorInput" class="v2-input" inputmode="numeric" placeholder="${esc(floorPlaceholder)}" value="${esc(context.floorSource === '기본정보' ? '' : context.floor || '')}" ${context.floorSource === '기본정보' ? 'disabled' : ''}>
       </label>
     `;
   }
@@ -588,6 +686,82 @@
     `;
   }
 
+  function renderUmdFilter(data) {
+    const list = Array.isArray(data?.umdList) ? data.umdList : [];
+    if (list.length < 2) return '';
+    const selected = clean(data?.umdNm || '');
+    const totalCount = list.reduce((sum, row) => sum + Number(row.count || 0), 0);
+    return `
+      <label class="v2-field v2-molit-umd-field">
+        <span>법정동 선택 — 선택한 동만 집계 (동별 분해·필터)</span>
+        <select id="v2MolitUmdSelect" class="v2-input">
+          <option value="" ${selected === '' ? 'selected' : ''}>법정동 전체 (${esc(formatCount(totalCount))}건)</option>
+          ${list.map((row) => `<option value="${esc(row.umdNm)}" ${clean(row.umdNm) === selected ? 'selected' : ''}>${esc(row.umdNm)} (${esc(formatCount(row.count))}건)</option>`).join('')}
+        </select>
+      </label>
+    `;
+  }
+
+  function renderUmdBreakdown(data) {
+    const list = Array.isArray(data?.umdList) ? data.umdList : [];
+    if (!list.length) return '';
+    const selected = clean(data?.umdNm || '');
+    const rows = list.slice(0, 12).map((row) => {
+      const active = clean(row.umdNm) === selected;
+      const meta = [
+        `${formatCount(row.count)}건`,
+        `중간값 ${formatKoreanMoney(row.medianPriceWon)}`,
+        row.priceMode ? `주력 ${row.priceMode.label}` : '',
+        row.ageMode ? `연식 ${row.ageMode.label}` : '',
+      ].filter(Boolean).join(' · ');
+      return `<li class="${active ? 'is-active' : ''}" data-umd-row="${esc(row.umdNm)}">
+        <span class="v2-umd-name">${esc(row.umdNm)}${active ? ' · 선택' : ''}</span>
+        <span class="v2-umd-meta">${esc(meta)}</span>
+      </li>`;
+    }).join('');
+    const more = list.length > 12 ? `<p class="v2-note">상위 12개 법정동만 표시합니다(전체 ${esc(formatCount(list.length))}개).</p>` : '';
+    return `
+      <div class="v2-umd-breakdown">
+        <h5>법정동별 거래 분해</h5>
+        <ul class="v2-umd-breakdown-list">${rows}</ul>
+        ${more}
+      </div>
+    `;
+  }
+
+  function renderSimilarBlock(data) {
+    const sim = data?.similar;
+    if (!sim) return '';
+    if (!sim.available) {
+      return `
+        <div class="v2-similar-box" id="v2MolitSimilar">
+          <h5>유사 거래 기반 예상 매도가</h5>
+          <p class="v2-note">${esc(sim.reason || '물건 전용면적·건축연도·층을 입력하면 유사 거래를 찾아 예상 매도가를 제안합니다.')}</p>
+        </div>
+      `;
+    }
+    const tag = sim.relaxed ? '<em class="v2-similar-relaxed">완화 조건</em>' : '<em>엄격 조건</em>';
+    const median = formatKoreanMoney(sim.medianWon);
+    const avg = formatKoreanMoney(sim.avgWon);
+    const range = `${formatKoreanMoney(sim.minWon)} ~ ${formatKoreanMoney(sim.maxWon)}`;
+    return `
+      <div class="v2-similar-box" id="v2MolitSimilar">
+        <h5>유사 거래 기반 예상 매도가 ${tag}</h5>
+        <div class="v2-similar-values">
+          <span><small>유사 거래</small><b>${esc(formatCount(sim.count))}건</b></span>
+          <span><small>중앙값(제안)</small><b>${esc(median)}</b></span>
+          <span><small>평균</small><b>${esc(avg)}</b></span>
+          <span><small>범위</small><b>${esc(range)}</b></span>
+        </div>
+        <p class="v2-note">${esc(sim.note || '')}</p>
+        <div class="v2-cta-row">
+          <button type="button" class="v2-secondary-btn" data-molit-suggest="similar">목표 매도가에 중앙값 ${esc(median)} 반영</button>
+        </div>
+        <p class="v2-note" id="v2MolitSimilarApplyNote">입찰가 단계의 '유사 거래 반영' 버튼과 같은 값입니다.</p>
+      </div>
+    `;
+  }
+
   function renderActivity(data) {
     const picked = pickActivitySummary(data);
     if (!picked) {
@@ -595,42 +769,61 @@
         <section class="v2-activity-section">
           <h4>거래 활발도 · 주력 수요층</h4>
           ${yearHintHtml()}
+          ${renderUmdFilter(data)}
           <p class="v2-note">최근 ${esc(data.months || ACTIVITY_MONTHS)}개월 법정동 전체 실거래 표본이 부족해 거래 활발도·주력 수요층을 계산하지 못했습니다. 표본이 쌓이면 다시 확인하세요.</p>
+          ${renderUmdBreakdown(data)}
+          ${renderSimilarBlock(data)}
         </section>
       `;
     }
     const summary = picked.summary;
     const tone = summary.level === 'active' ? 'ok' : (summary.level === 'moderate' ? 'warn' : 'danger');
     const thresholdLabel = summary.annualizedThresholdMet ? '연 300건 기준 통과' : '연 300건 기준 미달';
-    const detail = `${picked.label} 기준 · 이상치 제외 ${esc(formatCount(summary.excludedCount))}건 · 원거래 ${esc(formatCount(summary.totalRaw))}건`;
+    const canceledCount = Number(summary.canceledCount || 0);
+    const outlierCount = Math.max(0, Number(summary.excludedCount || 0) - canceledCount);
+    const detail = `${picked.label} 기준 · 해제거래 제외 ${esc(formatCount(canceledCount))}건 · 이상치 제외 ${esc(formatCount(outlierCount))}건 · 원거래 ${esc(formatCount(summary.totalRaw))}건`;
     const note = summary.sufficient
       ? (summary.annualizedThresholdMet ? '단기 매도 관점에서 거래 기회가 충분한 편으로 볼 수 있는 표본입니다.' : '거래량이 적은 지역은 매도에 시간이 걸릴 수 있어 보유 기간·매도 계획을 함께 확인하세요.')
       : '표본이 10건 미만이면 참고용으로만 보세요.';
     const fallbackNote = picked.fallback ? `<p class="v2-note">물건 종별(${esc(TRADE_TYPE_LABELS[preferredTradeType()] || '')}) 표본이 적어 전체 유형 기준으로 대신 계산했습니다.</p>` : '';
+    const umdNote = clean(data?.umdNm)
+      ? `<p class="v2-note">법정동 필터: ${esc(data.umdNm)}만 집계한 결과입니다.</p>`
+      : '';
+    const dealing = summary.dealing || { directCount: 0, brokeredCount: 0 };
+    const ageModeLabel = summary.ageMode ? `${summary.ageMode.label} (${summary.ageMode.share}%)` : '-';
+    const ageKnownLabel = `${formatCount(summary.ageKnownCount || 0)}건${Number(summary.ageUnknownCount || 0) > 0 ? ` · 연식 미상 ${formatCount(summary.ageUnknownCount)}건` : ''}`;
     return `
       <section class="v2-activity-section">
         <h4>거래 활발도 · 주력 수요층</h4>
-        <p class="v2-note">국토부 실거래가 최근 ${esc(data.months || ACTIVITY_MONTHS)}개월 · 법정동 전체 · ${esc(picked.label)} 기준 · 가격·면적 극단값(상하위 5%·IQR 1.5배) 제외</p>
+        <p class="v2-note">국토부 실거래가 최근 ${esc(data.months || ACTIVITY_MONTHS)}개월 · ${clean(data?.umdNm) ? esc(data.umdNm) : '법정동 전체'} · ${esc(picked.label)} 기준 · 계약해제 거래 제외 · 가격·면적 극단값(상하위 5%·IQR 1.5배) 제외</p>
         ${yearHintHtml()}
+        ${renderUmdFilter(data)}
+        ${umdNote}
         <div class="v2-decision-strip ${tone}">
           <span>${esc(`${summary.levelLabel} · 연환산 ${formatCount(summary.annualizedCount)}건`)}</span>
           <strong>${esc(thresholdLabel)}</strong>
           <small>${esc(`${detail} · ${note}`)}</small>
         </div>
         <div class="v2-grid compact">
-          ${info('최근 12개월 거래량(이상치 제외)', `${formatCount(summary.validCount)}건`)}
+          ${info('최근 12개월 거래량(해제·이상치 제외)', `${formatCount(summary.validCount)}건`)}
           ${info('연환산 거래량', `${formatCount(summary.annualizedCount)}건`)}
           ${info('연 300건 기준', summary.annualizedThresholdMet ? '통과 · 활발' : `${thresholdLabel} · ${summary.levelLabel}`)}
           ${info('가격대 중간값', formatKoreanMoney(summary.medianPriceWon))}
           ${info('주력 가격대(최빈 구간)', summary.priceMode ? `${summary.priceMode.label} (${summary.priceMode.share}%)` : '-')}
           ${info('면적 중간값', summary.medianArea > 0 ? `${summary.medianArea}㎡` : '-')}
           ${info('주력 면적대(최빈 구간)', summary.areaMode ? `${summary.areaMode.label} (${summary.areaMode.share}%)` : '-')}
+          ${info('주력 건축연식(최빈 구간)', summary.ageMode ? `${ageModeLabel} · ${summary.referenceYear || ''}` : '-')}
+          ${info('건축연식 확인 거래', ageKnownLabel)}
+          ${info('거래유형(중개/직거래)', `${formatCount(dealing.brokeredCount)}건 / ${formatCount(dealing.directCount)}건`)}
         </div>
         ${fallbackNote}
-        <div class="v2-activity-dists">
+        <div class="v2-activity-dists v2-activity-dists-3">
           ${renderActivityBins('가격대 분포', summary.priceBins || [], summary.priceMode?.key)}
           ${renderActivityBins('전용면적대 분포', summary.areaBins || [], summary.areaMode?.key)}
+          ${renderActivityBins('건축연식 분포', summary.ageBins || [], summary.ageMode?.key)}
         </div>
+        ${renderUmdBreakdown(data)}
+        ${renderSimilarBlock(data)}
         ${renderMismatchBlock(summary)}
         ${data.partial ? `<p class="v2-note">일부 월·유형 조회가 실패해 표본이 실제보다 적을 수 있습니다.${Number(data.totalCalls) > 0 ? ` (${esc(Number(data.failedCalls || 0))}/${esc(Number(data.totalCalls))}회 실패)` : ''}${data.stale ? ' 직전 조회 성공값을 표시합니다.' : ''}</p>` : ''}
       </section>
@@ -649,31 +842,61 @@
 
   let lastActivity = null;
   let activityPendingKey = '';
+  let activityRequestSeq = 0;
+  let lastRenderedActivityKey = '';
+
+  // 유사 거래 제안을 실거래 저장값(TRADE_STORAGE_KEY)에 실어 입찰가 계산이 readTradeSuggestion으로 읽게 한다.
+  function persistSimilarSuggestion(lawdCd, data) {
+    try {
+      const cached = JSON.parse(sessionStorage.getItem(TRADE_STORAGE_KEY) || 'null');
+      if (!cached || clean(cached.lawdCd) !== clean(lawdCd)) return;
+      const nextSimilar = data?.similar || null;
+      if (JSON.stringify(cached.similar || null) === JSON.stringify(nextSimilar)) return;
+      cached.similar = nextSimilar;
+      sessionStorage.setItem(TRADE_STORAGE_KEY, JSON.stringify(cached));
+    } catch (_) {}
+  }
 
   async function ensureActivity(location) {
     const lawdCd = lawdCdFromLocation(location);
     if (!lawdCd) return;
     const container = document.getElementById('v2MolitActivity');
     if (!container) return;
-    const cached = readActivityCache(lawdCd);
+    const subject = activitySubjectParams(subjectContext());
+    const cacheKey = activityCacheKey(lawdCd, subject);
+    const cached = readActivityCache(cacheKey);
     if (cached) {
       lastActivity = cached;
-      container.innerHTML = renderActivity(cached);
+      if (lastRenderedActivityKey !== cacheKey || !container.firstElementChild) {
+        container.innerHTML = renderActivity(cached);
+        lastRenderedActivityKey = cacheKey;
+      }
+      persistSimilarSuggestion(lawdCd, cached);
       return;
     }
-    if (activityPendingKey === lawdCd) return;
-    activityPendingKey = lawdCd;
+    if (activityPendingKey === cacheKey) return;
+    activityPendingKey = cacheKey;
+    const seq = ++activityRequestSeq;
     try {
-      const data = await fetchActivity(lawdCd);
-      writeActivityCache(lawdCd, data);
+      const data = await fetchActivity(lawdCd, subject);
+      if (seq !== activityRequestSeq) return;
+      writeActivityCache(cacheKey, data);
       lastActivity = data;
+      persistSimilarSuggestion(lawdCd, data);
       const fresh = document.getElementById('v2MolitActivity');
-      if (fresh) fresh.innerHTML = renderActivity(data);
+      if (fresh) {
+        fresh.innerHTML = renderActivity(data);
+        lastRenderedActivityKey = cacheKey;
+      }
     } catch (e) {
+      if (seq !== activityRequestSeq) return;
       const fresh = document.getElementById('v2MolitActivity');
-      if (fresh) fresh.innerHTML = renderActivityError(e.message || String(e));
+      if (fresh) {
+        fresh.innerHTML = renderActivityError(e.message || String(e));
+        lastRenderedActivityKey = '';
+      }
     } finally {
-      if (activityPendingKey === lawdCd) activityPendingKey = '';
+      if (activityPendingKey === cacheKey) activityPendingKey = '';
     }
   }
 
@@ -813,12 +1036,64 @@
     }
   }
 
-  document.addEventListener('auction:bid-plan-change', () => refreshActivityMismatch(true));
+  document.addEventListener('auction:bid-plan-change', () => {
+    refreshActivityMismatch(true);
+    // 전용면적 등 입찰가 입력이 바뀌면 주제 조건도 바뀐다 — 활동 카드가 떠 있을 때만 같은 키면 재렌더 없이 통과.
+    const location = loadLocation();
+    if (location && lawdCdFromLocation(location) && document.getElementById('v2MolitActivity')) ensureActivity(location);
+  });
   document.addEventListener('input', (event) => {
-    if (event.target?.id !== 'v2MolitAreaInput') return;
-    const { caseKey } = stateCaseIdentity();
-    saveSessionArea(caseKey, event.target.value);
-    refreshActivityMismatch(false);
+    const id = event.target?.id;
+    if (id === 'v2MolitAreaInput') {
+      const { caseKey } = stateCaseIdentity();
+      saveSessionArea(caseKey, event.target.value);
+      refreshActivityMismatch(false);
+      return;
+    }
+    if (id === 'v2MolitBuildYearInput' || id === 'v2MolitFloorInput') {
+      const { caseKey } = stateCaseIdentity();
+      const key = id === 'v2MolitBuildYearInput' ? 'buildYear' : 'floor';
+      saveSessionSubject(caseKey, { [key]: event.target.value });
+      refreshActivityMismatch(false);
+    }
+  });
+  document.addEventListener('change', (event) => {
+    const target = event.target;
+    if (!target) return;
+    if (target.id === 'v2MolitUmdSelect') {
+      const location = loadLocation();
+      const lawdCd = lawdCdFromLocation(location);
+      if (!lawdCd) return;
+      saveSessionUmd(lawdCd, target.value);
+      ensureActivity(location);
+      return;
+    }
+    if (['v2MolitAreaInput', 'v2MolitBuildYearInput', 'v2MolitFloorInput'].includes(target.id)) {
+      const { caseKey } = stateCaseIdentity();
+      if (target.id === 'v2MolitAreaInput') saveSessionArea(caseKey, target.value);
+      if (target.id === 'v2MolitBuildYearInput') saveSessionSubject(caseKey, { buildYear: target.value });
+      if (target.id === 'v2MolitFloorInput') saveSessionSubject(caseKey, { floor: target.value });
+      const location = loadLocation();
+      if (location && lawdCdFromLocation(location)) ensureActivity(location);
+    }
+  });
+  document.addEventListener('click', (event) => {
+    const applyBtn = event.target?.closest?.('[data-molit-suggest="similar"]');
+    if (!applyBtn) return;
+    const sim = lastActivity?.similar;
+    const note = document.getElementById('v2MolitSimilarApplyNote');
+    if (!sim?.available) return;
+    const value = String(Math.round(Number(sim.medianWon || sim.avgWon || 0)));
+    const targetInput = document.getElementById('v2BidPlan_targetSalePrice');
+    if (!targetInput) {
+      if (note) note.textContent = '입찰가 단계가 열린 뒤 유사 거래 반영 버튼을 누르세요.';
+      return;
+    }
+    targetInput.value = value;
+    if (typeof Event === 'function' && typeof targetInput.dispatchEvent === 'function') {
+      targetInput.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    if (note) note.textContent = `목표 매도가 입력란에 ${formatKoreanMoney(Number(value))}을 반영했습니다.`;
   });
 
   window.__auctionMolitActivity = {
@@ -827,7 +1102,14 @@
     evaluateMismatch,
     pickActivitySummary,
     formatKoreanMoney,
+    formatCount,
     parseCaseYearHintLocal,
+    buildActivityQuery,
+    activityCacheKey,
+    renderActivity,
+    renderUmdFilter,
+    renderUmdBreakdown,
+    renderSimilarBlock,
   };
 
   setInterval(upsertMolitCard, 1600);

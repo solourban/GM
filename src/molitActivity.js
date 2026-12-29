@@ -34,7 +34,47 @@ const AREA_BINS = Object.freeze([
   { key: 'over_85', label: '85㎡ 초과', min: 85, max: Infinity },
 ]);
 
+// 건축연식 5구간(현재 연도 기준 동적 계산). 각 구간의 상한은 포함(≤)이다.
+const AGE_BINS = Object.freeze([
+  { key: 'age_le5', label: '5년 이내', maxAge: 5 },
+  { key: 'age_5_10', label: '5~10년', minAge: 5, maxAge: 10 },
+  { key: 'age_10_20', label: '10~20년', minAge: 10, maxAge: 20 },
+  { key: 'age_20_30', label: '20~30년', minAge: 20, maxAge: 30 },
+  { key: 'age_gt30', label: '30년 이상', minAge: 30, maxAge: Infinity },
+]);
+
+// 유사 거래 매칭 단계: 엄격 → 완화 → 면적만. subject에 값이 있는 항목만 적용한다.
+const SIMILAR_LEVELS = Object.freeze([
+  { key: 'strict', label: '면적 ±10% · 건축연식 ±5년 · 층 ±1', areaTol: 0.10, ageTol: 5, floorTol: 1, useAge: true, useFloor: true },
+  { key: 'relaxed', label: '면적 ±15% · 건축연식 ±10년 · 층 제외', areaTol: 0.15, ageTol: 10, floorTol: null, useAge: true, useFloor: false },
+  { key: 'areaOnly', label: '면적 ±15%(연식·층 제외)', areaTol: 0.15, ageTol: null, floorTol: null, useAge: false, useFloor: false },
+]);
+const SIMILAR_MIN_SAMPLE = 3;
+
 const LEVEL_LABELS = Object.freeze({ active: '활발', moderate: '보통', low: '저조' });
+
+function cleanText(value) {
+  return String(value ?? '').replace(/\s+/g, ' ').trim();
+}
+
+function parseYear(value) {
+  const n = Number(String(value ?? '').replace(/[^0-9]/g, ''));
+  if (!Number.isFinite(n) || n < 1900 || n > 2100) return 0;
+  return Math.round(n);
+}
+
+function parseFloor(value) {
+  const text = cleanText(value).replace(/층$/, '');
+  if (!text) return null;
+  const n = Number(text.replace(/[^0-9.-]/g, ''));
+  return Number.isFinite(n) ? Math.round(n) : null;
+}
+
+function isCanceledDeal(trade) {
+  const cdealType = cleanText(trade?.cdealType).toUpperCase();
+  const cdealDay = cleanText(trade?.cdealDay);
+  return cdealType === 'O' || Boolean(cdealDay);
+}
 
 function parseDealAmountWon(value) {
   if (typeof value === 'number' && Number.isFinite(value)) {
@@ -94,11 +134,42 @@ function normalizeTrade(trade) {
   if (!trade || typeof trade !== 'object') return null;
   const priceWon = parseDealAmountWon(trade.dealAmount);
   if (!(priceWon > 0)) return null;
+  const dealingGbn = cleanText(trade.dealingGbn || trade.dealType);
   return {
     type: String(trade.tradeType || trade.type || '').trim(),
     priceWon,
     area: parseArea(trade.area),
+    floor: parseFloor(trade.floor),
+    buildYear: parseYear(trade.buildYear),
+    umdNm: cleanText(trade.umdNm || trade.umd || ''),
+    dealingGbn,
+    canceled: isCanceledDeal(trade),
   };
+}
+
+function ageBinKey(age) {
+  for (const bin of AGE_BINS) {
+    if (bin.maxAge === Infinity) return bin.key;
+    if (age <= bin.maxAge) return bin.key;
+  }
+  return AGE_BINS[AGE_BINS.length - 1].key;
+}
+
+function ageDistribution(ages) {
+  const counts = new Map(AGE_BINS.map((bin) => [bin.key, 0]));
+  ages.forEach((age) => {
+    const key = ageBinKey(age);
+    counts.set(key, (counts.get(key) || 0) + 1);
+  });
+  const total = ages.length || 1;
+  return AGE_BINS.map((bin) => ({
+    key: bin.key,
+    label: bin.label,
+    minAge: bin.minAge ?? 0,
+    maxAge: Number.isFinite(bin.maxAge) ? bin.maxAge : null,
+    count: counts.get(bin.key) || 0,
+    share: Math.round(((counts.get(bin.key) || 0) / total) * 1000) / 10,
+  }));
 }
 
 function binOf(value, bins) {
@@ -145,6 +216,8 @@ function emptySummary(months) {
     totalRaw: 0,
     validCount: 0,
     excludedCount: 0,
+    canceledCount: 0,
+    outlierExcludedCount: 0,
     monthsQueried: months,
     annualizedCount: 0,
     annualizedRawCount: 0,
@@ -158,8 +231,15 @@ function emptySummary(months) {
     medianArea: 0,
     priceMode: null,
     areaMode: null,
+    ageMode: null,
+    ageKnownCount: 0,
+    ageUnknownCount: 0,
+    referenceYear: new Date().getFullYear(),
+    dealing: { directCount: 0, brokeredCount: 0, unknownCount: 0, directShare: 0 },
+    umdBreakdown: [],
     priceBins: distribution([], PRICE_BINS),
     areaBins: distribution([], AREA_BINS),
+    ageBins: ageDistribution([]),
     bounds: { priceLow: null, priceHigh: null, areaLow: null, areaHigh: null },
     filteredPrices: [],
     filteredAreas: [],
@@ -168,17 +248,27 @@ function emptySummary(months) {
 
 function summarizeActivity(trades, options = {}) {
   const months = Math.max(1, Math.round(Number(options.months) || 12));
+  const currentYear = Number.isFinite(Number(options.currentYear)) && Number(options.currentYear) >= 2000
+    ? Math.round(Number(options.currentYear))
+    : new Date().getFullYear();
   const normalized = (Array.isArray(trades) ? trades : []).map(normalizeTrade).filter(Boolean);
-  if (!normalized.length) return emptySummary(months);
+  const canceledCount = normalized.filter((t) => t.canceled).length;
+  // 계약해제(해제사유발생일·cdealType=O) 거래는 수요 분석 표본에서 제외한다.
+  const active = normalized.filter((t) => !t.canceled);
+  if (!active.length) {
+    return { ...emptySummary(months), totalRaw: normalized.length, canceledCount, excludedCount: canceledCount, referenceYear: currentYear };
+  }
 
-  const priceBounds = outlierBounds(normalized.map((t) => t.priceWon), 0.05);
-  const areaBounds = outlierBounds(normalized.map((t) => t.area).filter((a) => a > 0), 0);
-  const valid = normalized.filter((trade) => {
+  const priceBounds = outlierBounds(active.map((t) => t.priceWon), 0.05);
+  const areaBounds = outlierBounds(active.map((t) => t.area).filter((a) => a > 0), 0);
+  const valid = active.filter((trade) => {
     if (trade.priceWon < priceBounds.low || trade.priceWon > priceBounds.high) return false;
     if (trade.area > 0 && (trade.area < areaBounds.low || trade.area > areaBounds.high)) return false;
     return true;
   });
-  if (!valid.length) return emptySummary(months);
+  if (!valid.length) {
+    return { ...emptySummary(months), totalRaw: normalized.length, canceledCount, excludedCount: normalized.length, referenceYear: currentYear };
+  }
 
   const prices = valid.map((t) => t.priceWon).sort((a, b) => a - b);
   const areas = valid.map((t) => t.area).filter((a) => a > 0).sort((a, b) => a - b);
@@ -186,14 +276,54 @@ function summarizeActivity(trades, options = {}) {
   const areaBins = distribution(areas, AREA_BINS);
   const priceMode = modeOf(priceBins);
   const areaMode = modeOf(areaBins);
+
+  // 건축연식 5구간: buildYear가 있는 거래만 대상으로 하고, 연식 미상은 별도로 센다.
+  const ages = valid
+    .map((t) => (t.buildYear ? currentYear - t.buildYear : null))
+    .filter((age) => age !== null && age >= 0 && age <= 120);
+  const ageBins = ageDistribution(ages);
+  const ageMode = ages.length ? modeOf(ageBins) : null;
+  const ageUnknownCount = valid.length - ages.length;
+
+  // 거래유형(중개거래 / 직거래)
+  let directCount = 0;
+  let brokeredCount = 0;
+  let unknownDealCount = 0;
+  valid.forEach((t) => {
+    if (/직거래/.test(t.dealingGbn)) directCount += 1;
+    else if (/중개/.test(t.dealingGbn)) brokeredCount += 1;
+    else unknownDealCount += 1;
+  });
+
+  // 법정동(umdNm)별 분해 — 유효 표본 기준.
+  const umdGroups = new Map();
+  valid.forEach((t) => {
+    const name = t.umdNm || '법정동 미확인';
+    if (!umdGroups.has(name)) umdGroups.set(name, []);
+    umdGroups.get(name).push(t);
+  });
+  const umdBreakdown = Array.from(umdGroups.entries()).map(([umdNm, list]) => {
+    const listPrices = list.map((t) => t.priceWon).sort((a, b) => a - b);
+    const listAreas = list.map((t) => t.area).filter((a) => a > 0).sort((a, b) => a - b);
+    return {
+      umdNm,
+      count: list.length,
+      share: Math.round((list.length / valid.length) * 1000) / 10,
+      medianPriceWon: Math.round(median(listPrices)),
+      medianArea: listAreas.length ? Math.round(median(listAreas) * 10) / 10 : 0,
+    };
+  }).sort((a, b) => b.count - a.count || a.umdNm.localeCompare(b.umdNm, 'ko'));
+
   const annualizedCount = Math.round((valid.length * 12) / months);
-  const annualizedRawCount = Math.round((normalized.length * 12) / months);
+  const annualizedRawCount = Math.round((active.length * 12) / months);
   const level = levelForAnnualized(annualizedCount);
 
   return {
     totalRaw: normalized.length,
     validCount: valid.length,
     excludedCount: normalized.length - valid.length,
+    canceledCount,
+    outlierExcludedCount: active.length - valid.length,
     monthsQueried: months,
     annualizedCount,
     annualizedRawCount,
@@ -207,8 +337,20 @@ function summarizeActivity(trades, options = {}) {
     medianArea: Math.round(median(areas) * 10) / 10,
     priceMode: priceMode ? { ...priceMode, min: priceMode.min, max: priceMode.max } : null,
     areaMode: areaMode ? { ...areaMode, min: areaMode.min, max: areaMode.max } : null,
+    ageMode: ageMode ? { key: ageMode.key, label: ageMode.label, share: ageMode.share, count: ageMode.count } : null,
+    ageKnownCount: ages.length,
+    ageUnknownCount,
+    referenceYear: currentYear,
+    dealing: {
+      directCount,
+      brokeredCount,
+      unknownCount: unknownDealCount,
+      directShare: directCount + brokeredCount > 0 ? Math.round((directCount / (directCount + brokeredCount)) * 1000) / 10 : 0,
+    },
+    umdBreakdown,
     priceBins,
     areaBins,
+    ageBins,
     bounds: {
       priceLow: Number.isFinite(priceBounds.low) ? Math.round(priceBounds.low) : 0,
       priceHigh: Number.isFinite(priceBounds.high) ? Math.round(priceBounds.high) : null,
@@ -220,8 +362,42 @@ function summarizeActivity(trades, options = {}) {
   };
 }
 
-function summarizeByType(trades, options = {}) {
+function filterByUmd(trades, umdNm) {
+  const target = cleanText(umdNm);
   const list = Array.isArray(trades) ? trades : [];
+  if (!target) return list;
+  return list.filter((trade) => cleanText(trade?.umdNm || trade?.umd || '') === target);
+}
+
+// 같은 건물명(단지·건물명 후보) 실거래의 건축년도 최빈값으로 물건 건축연도를 추정한다.
+function inferBuildYearFromTrades(trades, aptName, tradeType = '') {
+  const target = cleanText(aptName).replace(/\s+/g, '');
+  if (!target) return 0;
+  const wantType = ['apt', 'officetel', 'rh'].includes(String(tradeType || '')) ? String(tradeType) : '';
+  const counts = new Map();
+  (Array.isArray(trades) ? trades : []).forEach((trade) => {
+    if (isCanceledDeal(trade)) return;
+    if (wantType && String(trade?.tradeType || trade?.type || '') !== wantType) return;
+    const name = cleanText(trade?.aptName || '').replace(/\s+/g, '');
+    if (!name) return;
+    if (!(name.includes(target) || target.includes(name))) return;
+    const year = parseYear(trade?.buildYear);
+    if (!year) return;
+    counts.set(year, (counts.get(year) || 0) + 1);
+  });
+  let bestYear = 0;
+  let bestCount = 0;
+  counts.forEach((count, year) => {
+    if (count > bestCount || (count === bestCount && year > bestYear)) {
+      bestYear = year;
+      bestCount = count;
+    }
+  });
+  return bestYear;
+}
+
+function summarizeByType(trades, options = {}) {
+  const list = filterByUmd(trades, options.umdNm);
   const groups = { all: list, apt: [], officetel: [], rh: [] };
   list.forEach((trade) => {
     const type = String(trade?.tradeType || trade?.type || '').trim();
@@ -233,6 +409,192 @@ function summarizeByType(trades, options = {}) {
     result[key] = summary.validCount > 0 ? summary : null;
   });
   return result;
+}
+
+// 법정동 목록(드롭다운용): 법정동별 유효 표본 수와 중간값을 반환한다.
+function summarizeUmdList(trades, options = {}) {
+  const list = Array.isArray(trades) ? trades : [];
+  const groups = new Map();
+  list.forEach((trade) => {
+    const name = cleanText(trade?.umdNm || trade?.umd || '');
+    if (!name) return;
+    if (!groups.has(name)) groups.set(name, []);
+    groups.get(name).push(trade);
+  });
+  const rows = [];
+  groups.forEach((groupTrades, umdNm) => {
+    const summary = summarizeActivity(groupTrades, options);
+    if (!summary.validCount) return;
+    rows.push({
+      umdNm,
+      count: summary.validCount,
+      totalRaw: summary.totalRaw,
+      canceledCount: summary.canceledCount,
+      annualizedCount: summary.annualizedCount,
+      level: summary.level,
+      levelLabel: summary.levelLabel,
+      medianPriceWon: summary.medianPriceWon,
+      medianArea: summary.medianArea,
+      priceMode: summary.priceMode ? { key: summary.priceMode.key, label: summary.priceMode.label, share: summary.priceMode.share } : null,
+      areaMode: summary.areaMode ? { key: summary.areaMode.key, label: summary.areaMode.label, share: summary.areaMode.share } : null,
+      ageMode: summary.ageMode ? { key: summary.ageMode.key, label: summary.ageMode.label, share: summary.ageMode.share } : null,
+    });
+  });
+  return rows.sort((a, b) => b.count - a.count || a.umdNm.localeCompare(b.umdNm, 'ko'));
+}
+
+function similarAppliedLabel(level, subject) {
+  const parts = [];
+  const areaPct = Math.round(level.areaTol * 100);
+  if (subject.area > 0) parts.push(`면적 ±${areaPct}%`);
+  if (level.useAge && subject.buildYear > 0) parts.push(`건축연식 ±${level.ageTol}년`);
+  if (level.useFloor && subject.floor !== null) parts.push('층 ±1');
+  return parts.length ? parts.join(' · ') : '면적 기준';
+}
+
+function matchSimilarTrades(active, subject, level) {
+  return active.filter((trade) => {
+    if (subject.area > 0) {
+      if (!(trade.area > 0)) return false;
+      const low = subject.area * (1 - level.areaTol);
+      const high = subject.area * (1 + level.areaTol);
+      if (trade.area < low || trade.area > high) return false;
+    }
+    if (level.useAge && subject.buildYear > 0) {
+      if (!(trade.buildYear > 0)) return false;
+      if (Math.abs(trade.buildYear - subject.buildYear) > level.ageTol) return false;
+    }
+    if (level.useFloor && subject.floor !== null) {
+      if (trade.floor === null || !Number.isFinite(trade.floor)) return false;
+      if (Math.abs(trade.floor - subject.floor) > (level.floorTol ?? 1)) return false;
+    }
+    return true;
+  });
+}
+
+/**
+ * 유사 거래 기반 예상 매도가 제안.
+ * 전용면적 ±10% · 건축연식 ±5년 · 층 ±1 (subject에 값이 있는 항목만)로 매칭하고,
+ * 3건 미만이면 완화한 뒤 안내 문구에 완화 사실을 담는다.
+ */
+function findSimilarTrades(trades, subjectInput = {}, options = {}) {
+  const typeFilter = String(options.tradeType || '').trim();
+  const wantType = ['apt', 'officetel', 'rh'].includes(typeFilter) ? typeFilter : '';
+  const all = (Array.isArray(trades) ? trades : []).map((trade) => {
+    const normalized = normalizeTrade(trade);
+    if (!normalized) return null;
+    return { ...normalized, rawType: String(trade?.tradeType || trade?.type || '').trim() };
+  }).filter(Boolean);
+  const active = all.filter((trade) => !trade.canceled && (!wantType || trade.rawType === wantType));
+
+  const subject = {
+    area: parseArea(subjectInput.area),
+    buildYear: parseYear(subjectInput.buildYear),
+    floor: subjectInput.floor === '' || subjectInput.floor === null || subjectInput.floor === undefined ? null : parseFloor(subjectInput.floor),
+  };
+  const hasField = subject.area > 0 || subject.buildYear > 0 || subject.floor !== null;
+  const base = {
+    available: false,
+    count: 0,
+    avgWon: 0,
+    medianWon: 0,
+    minWon: 0,
+    maxWon: 0,
+    level: 'none',
+    levelLabel: '',
+    appliedLabel: '',
+    relaxed: false,
+    sufficient: false,
+    buildYearInferred: Boolean(options.inferredBuildYear && subject.buildYear > 0),
+    appliedFields: { area: subject.area > 0, buildYear: subject.buildYear > 0, floor: subject.floor !== null },
+    subject,
+    type: wantType || 'all',
+    note: '',
+    reason: '',
+    samples: [],
+  };
+  if (!hasField) {
+    return { ...base, reason: '물건 전용면적·건축년도·층 중 하나를 입력하면 유사 거래를 찾습니다.' };
+  }
+  if (!active.length) {
+    return { ...base, reason: '해당 유형의 계약해제 제외 실거래 표본이 없어 유사 거래를 찾지 못했습니다.' };
+  }
+
+  // subject에 값이 없는 항목으로는 완화 단계가 달라지지 않으므로 중복 단계는 건너뛴다.
+  let chosen = null;
+  let matched = [];
+  let triedLabels = [];
+  const canRelaxAge = subject.buildYear > 0;
+  const canRelaxFloor = subject.floor !== null;
+  for (const level of SIMILAR_LEVELS) {
+    if (level.key === 'relaxed' && !canRelaxFloor && !canRelaxAge) continue;
+    if (level.key === 'relaxed' && canRelaxFloor && !canRelaxAge) {
+      // 연식 미입력 시 완화 단계는 층 제외 + 면적 ±15%만 적용
+    }
+    const candidates = matchSimilarTrades(active, subject, level);
+    triedLabels.push(similarAppliedLabel(level, subject));
+    if (!chosen) {
+      chosen = level;
+      matched = candidates;
+    }
+    if (candidates.length >= SIMILAR_MIN_SAMPLE) {
+      chosen = level;
+      matched = candidates;
+      break;
+    }
+    if (!chosen || candidates.length > matched.length) {
+      chosen = level;
+      matched = candidates;
+    }
+  }
+
+  const prices = matched.map((t) => t.priceWon).sort((a, b) => a - b);
+  const avgWon = prices.length ? Math.round(prices.reduce((sum, n) => sum + n, 0) / prices.length) : 0;
+  const medianWon = prices.length ? Math.round(median(prices)) : 0;
+  const appliedLabel = similarAppliedLabel(chosen, subject);
+  const relaxed = chosen.key !== 'strict';
+  const sufficient = matched.length >= SIMILAR_MIN_SAMPLE;
+  const missing = [];
+  if (!(subject.area > 0)) missing.push('전용면적');
+  if (!(subject.buildYear > 0)) missing.push('건축년도');
+  if (subject.floor === null) missing.push('층');
+  const missingNote = missing.length ? `${missing.join('·')} 정보가 없어 해당 조건은 제외했습니다.` : '';
+  const inferredNote = base.buildYearInferred ? `건축연도는 같은 건물 실거래에서 ${subject.buildYear}년으로 추정했습니다.` : '';
+  const extraNote = [inferredNote, missingNote].filter(Boolean).join(' ');
+  let note;
+  if (!matched.length) {
+    note = `조건(${appliedLabel})에 맞는 유사 실거래가 없습니다. ${extraNote}`.trim();
+  } else if (relaxed) {
+    note = `엄격 조건(면적 ±10%·연식 ±5년·층 ±1)에 맞는 거래가 ${SIMILAR_MIN_SAMPLE}건 미만이라 완화 조건(${appliedLabel})으로 찾았습니다. ${sufficient ? '참고용 제안입니다.' : `표본 ${matched.length}건뿐이라 참고용입니다.`} ${extraNote}`.trim();
+  } else if (!sufficient) {
+    note = `조건(${appliedLabel})에 맞는 거래가 ${matched.length}건뿐이라 참고용입니다. ${extraNote}`.trim();
+  } else {
+    note = `조건(${appliedLabel})에 맞는 실거래 ${matched.length}건 기준입니다. ${extraNote}`.trim();
+  }
+
+  return {
+    ...base,
+    available: matched.length > 0,
+    count: matched.length,
+    avgWon,
+    medianWon,
+    minWon: prices.length ? prices[0] : 0,
+    maxWon: prices.length ? prices[prices.length - 1] : 0,
+    level: chosen.key,
+    levelLabel: chosen.label,
+    appliedLabel,
+    relaxed,
+    sufficient,
+    note,
+    reason: matched.length ? '' : note,
+    samples: matched.slice(0, 5).map((t) => ({
+      priceWon: t.priceWon,
+      area: Math.round(t.area * 100) / 100,
+      floor: t.floor,
+      buildYear: t.buildYear,
+      umdNm: t.umdNm,
+    })),
+  };
 }
 
 function nearShare(values, center, tolerance) {
@@ -308,15 +670,27 @@ module.exports = {
   ACTIVITY_THRESHOLD,
   MODERATE_THRESHOLD,
   MIN_SAMPLE,
+  SIMILAR_MIN_SAMPLE,
   PRICE_BINS,
   AREA_BINS,
+  AGE_BINS,
+  SIMILAR_LEVELS,
   LEVEL_LABELS,
   parseDealAmountWon,
   parseArea,
+  parseYear,
+  parseFloor,
+  isCanceledDeal,
   percentile,
   outlierBounds,
+  ageBinKey,
+  ageDistribution,
   summarizeActivity,
   summarizeByType,
+  summarizeUmdList,
+  filterByUmd,
+  inferBuildYearFromTrades,
+  findSimilarTrades,
   checkDemandMismatch,
   recentMonths,
   defaultEndYmd,

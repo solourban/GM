@@ -306,7 +306,7 @@
         ${STEPS.map((step) => {
           const available = hasCase() || Boolean(anchorFor(step));
           const active = step.id === activeStep;
-          return `<button type="button" role="tab" class="v2-workflow-tab${active ? ' active' : ''}" data-workflow-step="${esc(step.id)}" aria-selected="${active ? 'true' : 'false'}" ${available ? '' : 'aria-disabled="true"'}>${esc(step.label)}</button>`;
+          return `<button type="button" role="tab" class="v2-workflow-tab${active ? ' active is-active' : ''}" data-workflow-step="${esc(step.id)}" aria-selected="${active ? 'true' : 'false'}" ${available ? '' : 'aria-disabled="true"'}>${esc(step.label)}</button>`;
         }).join('')}
       </div>
     `;
@@ -353,24 +353,28 @@
     const style = document.createElement('style');
     style.id = 'v2WorkflowShellStyles';
     style.textContent = `
-      .v2-workflow-shell { position:sticky; top:88px; z-index:8; margin-bottom:16px; padding:16px; border:1px solid var(--line); border-radius:8px; background:rgba(255,255,255,.96); box-shadow:var(--shadow-sm); }
+      .v2-workflow-shell { position:sticky; top:88px; z-index:8; margin-bottom:16px; padding:16px; border:1px solid var(--line); border-radius:8px; background:rgba(255,255,255,.96); box-shadow:0 12px 28px rgba(11,15,20,.06); }
       .v2-workflow-summary { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px; margin-bottom:12px; }
-      .v2-workflow-summary div { min-width:0; padding:10px 12px; border:1px solid var(--line); border-radius:8px; background:var(--surface); }
+      .v2-workflow-summary div { min-width:0; padding:10px 12px; border:1px solid var(--line); border-radius:8px; background:var(--bg); }
       .v2-workflow-summary .wide { grid-column:span 2; }
-      .v2-workflow-summary span { display:block; margin-bottom:4px; color:var(--muted); font-size:12px; }
+      .v2-workflow-summary span { display:block; margin-bottom:4px; color:var(--ink-3); font-size:12px; }
       .v2-workflow-summary strong { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:14px; }
-      .v2-workflow-tabs { display:flex; gap:8px; overflow-x:auto; padding-bottom:4px; }
-      .v2-workflow-tab { flex:0 0 auto; border:1px solid var(--line-2); border-radius:999px; background:#fff; padding:9px 12px; color:var(--text); font:inherit; font-weight:800; cursor:pointer; }
-      .v2-workflow-tab.active { border-color:var(--primary); background:var(--primary); color:#fff; }
+      .v2-workflow-tabs { display:flex; flex-wrap:wrap; justify-content:flex-start; align-items:center; gap:8px; overflow:visible; padding:2px 2px 4px; margin:0; }
+      .v2-workflow-tab { flex:0 0 auto; min-height:38px; border:1px solid var(--line-2); border-radius:999px; background:#fff; padding:8px 14px; color:var(--ink-2); font:inherit; font-weight:800; line-height:1.2; white-space:nowrap; word-break:keep-all; cursor:pointer; transition:background .15s ease, border-color .15s ease, color .15s ease; }
+      .v2-workflow-tab:hover { border-color:var(--accent); color:var(--accent); }
+      .v2-workflow-tab.active, .v2-workflow-tab.is-active, .v2-workflow-tab[aria-selected="true"] { border-color:#123c2d; background:#123c2d; color:#fff; font-weight:900; box-shadow:0 6px 14px rgba(11,61,46,.22); }
+      .v2-workflow-tab[aria-selected="true"]:hover { color:#fff; }
       .v2-workflow-tab[aria-disabled="true"] { opacity:.48; }
       .v2-workflow-body { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); }
       .${HIDDEN_CLASS} { display:none !important; }
-      .v2-workflow-empty-state { margin-top:-4px; border-style:dashed; background:var(--surface); }
+      .v2-workflow-empty-state { margin-top:-4px; border-style:dashed; background:var(--bg); }
       .v2-workflow-controls { display:flex; justify-content:space-between; gap:10px; margin-top:12px; }
       .v2-workflow-controls button { min-width:118px; }
       @media (max-width: 760px) {
         .v2-workflow-shell { position:relative; top:auto; padding:12px; }
         .v2-workflow-summary { grid-template-columns:repeat(2,minmax(0,1fr)); }
+        .v2-workflow-tabs { display:grid; grid-template-columns:repeat(auto-fit, minmax(72px, 1fr)); justify-content:flex-start; gap:6px; overflow:visible; padding:2px; width:100%; }
+        .v2-workflow-tab { width:100%; min-width:0; min-height:38px; padding:8px 4px; font-size:12.5px; text-align:center; display:inline-flex; align-items:center; justify-content:center; }
         .v2-workflow-controls button { min-width:0; flex:1; }
       }
       @media (max-width: 520px) {

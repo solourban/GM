@@ -556,6 +556,7 @@ function normalizeTradeItem(itemXml, tradeType, label) {
     tradeType,
     tradeTypeLabel: label,
     aptName: name,
+    umdNm: pickXml(itemXml, ['umdNm', '법정동']),
     dealAmount: pickXml(itemXml, ['dealAmount', '거래금액']),
     dealYear: pickXml(itemXml, ['dealYear', '년']),
     dealMonth: pickXml(itemXml, ['dealMonth', '월']),
@@ -563,6 +564,9 @@ function normalizeTradeItem(itemXml, tradeType, label) {
     area: pickXml(itemXml, ['excluUseAr', '전용면적', 'area']),
     floor: pickXml(itemXml, ['floor', '층']),
     buildYear: pickXml(itemXml, ['buildYear', '건축년도']),
+    dealingGbn: pickXml(itemXml, ['dealingGbn', 'dealType', '거래유형']),
+    cdealType: pickXml(itemXml, ['cdealType']),
+    cdealDay: pickXml(itemXml, ['cdealDay']),
   };
 }
 
@@ -771,14 +775,82 @@ async function fetchMolitActivity({ lawdCd, months, endYmd, tradeType }) {
     failedCalls,
     partial: failedCalls > 0,
     tradeTypes,
-    summary: molitActivity.summarizeByType(trades, { months: monthList.length }),
+    // 원자료는 서버 캐시에만 두고, 응답에 필요한 요약(법정동 필터·유사 거래 포함)은 요청 때마다 계산한다.
+    trades,
   };
+}
+
+function buildMolitActivityPayload(raw, options = {}) {
+  const monthsQueried = Array.isArray(raw.monthList) && raw.monthList.length ? raw.monthList.length : raw.months;
+  const trades = Array.isArray(raw.trades) ? raw.trades : [];
+  const umdNm = String(options.umdNm || '');
+  const filteredTrades = molitActivity.filterByUmd(trades, umdNm);
+  return {
+    ok: true,
+    lawdCd: raw.lawdCd,
+    months: raw.months,
+    endYmd: raw.endYmd,
+    tradeType: raw.tradeType,
+    monthList: raw.monthList,
+    totalCalls: raw.totalCalls,
+    failedCalls: raw.failedCalls,
+    partial: raw.partial,
+    tradeTypes: raw.tradeTypes,
+    umdNm,
+    summary: molitActivity.summarizeByType(filteredTrades, { months: monthsQueried }),
+    umdList: molitActivity.summarizeUmdList(trades, { months: monthsQueried }),
+    similar: options.similarSubject
+      ? molitActivity.findSimilarTrades(trades, options.similarSubject, {
+        tradeType: options.similarType,
+        inferredBuildYear: Boolean(options.buildYearInferred),
+      })
+      : null,
+  };
+}
+
+function parseMolitSimilarQuery(query) {
+  const areaRaw = String(query.area ?? '').trim();
+  const buildYearRaw = String(query.buildYear ?? '').trim();
+  const floorRaw = String(query.floor ?? '').trim();
+  const similarTypeRaw = String(query.similarType ?? '').trim();
+  const result = {
+    area: 0,
+    buildYear: 0,
+    floor: '',
+    similarType: ['apt', 'officetel', 'rh'].includes(similarTypeRaw) ? similarTypeRaw : 'auto',
+    aptName: String(query.aptName ?? '').replace(/[<>`{}]/g, '').replace(/\s+/g, ' ').trim().slice(0, 80),
+    hasSubject: false,
+    error: '',
+  };
+  if (areaRaw) {
+    const n = Number(areaRaw.replace(/,/g, ''));
+    if (!Number.isFinite(n) || n <= 0 || n > 10000) result.error = '전용면적 값이 올바르지 않습니다.';
+    else result.area = n;
+  }
+  if (!result.error && buildYearRaw) {
+    const n = Math.round(Number(buildYearRaw));
+    if (!Number.isFinite(n) || n < 1900 || n > 2100) result.error = '건축년도 값이 올바르지 않습니다.';
+    else result.buildYear = n;
+  }
+  if (!result.error && floorRaw) {
+    const n = Math.round(Number(floorRaw));
+    if (!Number.isFinite(n) || n < -20 || n > 200) result.error = '층 값이 올바르지 않습니다.';
+    else result.floor = String(n);
+  }
+  result.hasSubject = result.area > 0 || result.buildYear > 0 || result.floor !== '';
+  return result;
 }
 
 async function handleMolitActivity(req, res) {
   try {
     const lawdCd = String(req.query.lawdCd || '').trim();
     if (!validLawdCd(lawdCd)) return res.status(400).json(errorBody(req, '법정동코드 5자리가 필요합니다.'));
+
+    const umdNm = String(req.query.umdNm || '').replace(/[<>`{}]/g, '').replace(/\s+/g, ' ').trim();
+    if (umdNm.length > 40) return res.status(400).json(errorBody(req, '법정동 이름 형식이 올바르지 않습니다.'));
+
+    const similarQuery = parseMolitSimilarQuery(req.query);
+    if (similarQuery.error) return res.status(400).json(errorBody(req, similarQuery.error));
 
     const monthsRaw = String(req.query.months || '').trim();
     const months = monthsRaw
@@ -799,20 +871,54 @@ async function handleMolitActivity(req, res) {
       : 'auto';
 
     const cacheKey = `${lawdCd}|${months}|${endYmd}|${tradeType}`;
-    const cached = readMolitActivityCache(cacheKey);
-    if (cached) return res.json({ ...cached, cached: true, requestId: req.requestId });
-
-    const payload = await fetchMolitActivity({ lawdCd, months, endYmd, tradeType });
-    if (payload.failedCalls >= payload.totalCalls) {
-      const stale = readStaleMolitActivityCache(cacheKey);
-      if (stale) {
-        return res.json({ ...stale, cached: true, stale: true, partial: true, requestId: req.requestId });
+    let raw = readMolitActivityCache(cacheKey);
+    let cached = Boolean(raw);
+    let stale = false;
+    if (!raw) {
+      const fetched = await fetchMolitActivity({ lawdCd, months, endYmd, tradeType });
+      if (fetched.failedCalls >= fetched.totalCalls) {
+        const staleRaw = readStaleMolitActivityCache(cacheKey);
+        if (staleRaw) {
+          raw = staleRaw;
+          stale = true;
+        } else {
+          logException('molit/activity', req, new Error('모든 실거래가 호출 실패'), { lawdCd, months, endYmd });
+          return res.status(502).json(errorBody(req, '국토부 실거래가 조회 중 오류가 발생했습니다. 잠시 후 다시 시도하세요.'));
+        }
+      } else {
+        writeMolitActivityCache(cacheKey, fetched);
+        raw = fetched;
       }
-      logException('molit/activity', req, new Error('모든 실거래가 호출 실패'), { lawdCd, months, endYmd });
-      return res.status(502).json(errorBody(req, '국토부 실거래가 조회 중 오류가 발생했습니다. 잠시 후 다시 시도하세요.'));
     }
-    writeMolitActivityCache(cacheKey, payload);
-    return res.json({ ...payload, cached: false, requestId: req.requestId });
+
+    let similarSubject = null;
+    let buildYearInferred = false;
+    if (similarQuery.hasSubject) {
+      let buildYear = similarQuery.buildYear;
+      if (!buildYear && similarQuery.aptName) {
+        const inferred = molitActivity.inferBuildYearFromTrades(raw.trades || [], similarQuery.aptName, similarQuery.similarType);
+        if (inferred > 0) {
+          buildYear = inferred;
+          buildYearInferred = true;
+        }
+      }
+      similarSubject = {
+        area: similarQuery.area,
+        buildYear,
+        floor: similarQuery.floor,
+      };
+    }
+
+    const payload = buildMolitActivityPayload(raw, {
+      umdNm,
+      similarSubject,
+      similarType: similarQuery.similarType,
+      buildYearInferred,
+    });
+    if (stale) {
+      return res.json({ ...payload, cached: true, stale: true, partial: true, requestId: req.requestId });
+    }
+    return res.json({ ...payload, cached, requestId: req.requestId });
   } catch (e) {
     logException('molit/activity', req, e);
     return res.status(500).json(errorBody(req, '국토부 실거래가 조회 중 오류가 발생했습니다.'));
