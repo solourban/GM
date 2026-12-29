@@ -78,9 +78,16 @@
   }
 
   function rawCaseKey() {
+    const fromScope = window.__auctionItemScope?.fromState?.(appState())?.key;
+    if (fromScope) return fromScope;
     const state = appState();
     const raw = state?.raw || {};
-    return clean(raw.caseNo || basicInfo()['사건번호'] || 'unknown');
+    const basic = basicInfo();
+    const court = clean(raw.court || basic['법원'] || '');
+    const caseNo = clean(raw.caseNo || basic['사건번호'] || 'unknown');
+    const itemNo = clean(raw.selectedItemNo || basic['물건번호'] || '').replace(/[^0-9]/g, '');
+    const base = [court, caseNo].filter(Boolean).join(':') || 'unknown';
+    return itemNo ? `${base}#${itemNo}` : base;
   }
 
   function rawAddressText() {

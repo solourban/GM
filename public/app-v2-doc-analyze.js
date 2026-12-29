@@ -7,6 +7,8 @@
     statusType: 'info',
     warnings: [],
     busy: false,
+    pending: null,
+    relation: null,
   };
 
   const clean = (value) => String(value ?? '').replace(/\s+/g, ' ').trim();
@@ -48,6 +50,19 @@
       .v2-doc-box .v2-btn, .v2-doc-box .v2-secondary-btn { width:100%; }
       .v2-doc-warnings { margin:10px 0 0; padding-left:18px; color:var(--warn); font-size:12px; line-height:1.6; }
       .v2-doc-warnings[hidden] { display:none; }
+      .v2-doc-review { margin-top:14px; border:1px solid var(--line); border-radius:14px; background:#fff; padding:14px; }
+      .v2-doc-review[hidden] { display:none; }
+      .v2-doc-review h4 { margin:0 0 8px; font-size:15px; letter-spacing:0; }
+      .v2-doc-review-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+      .v2-doc-review-grid div { min-width:0; border:1px solid var(--line); border-radius:10px; background:var(--bg); padding:9px 11px; }
+      .v2-doc-review-grid .k { display:block; margin-bottom:3px; color:var(--ink-3); font-size:11px; }
+      .v2-doc-review-grid .v { display:block; font-size:13px; font-weight:700; overflow-wrap:anywhere; }
+      .v2-doc-review-grid .wide { grid-column:span 2; }
+      .v2-doc-review-msg { margin:10px 0; font-size:13px; line-height:1.55; font-weight:700; }
+      .v2-doc-review-msg.ok { color:var(--accent); }
+      .v2-doc-review-msg.warn { color:var(--warn); }
+      .v2-doc-review-actions { display:flex; flex-wrap:wrap; gap:8px; }
+      .v2-doc-review-actions .v2-btn, .v2-doc-review-actions .v2-secondary-btn { width:auto; flex:1 1 160px; }
       @media (max-width:720px) {
         .v2-doc-grid { grid-template-columns:1fr; }
       }
@@ -82,7 +97,8 @@
         </div>
         <div id="v2DocStatus" class="v2-form-message"></div>
         <ul id="v2DocWarnings" class="v2-doc-warnings" hidden></ul>
-        <p class="v2-note">업로드한 PDF는 서버에서 텍스트만 추출하며 파일을 저장하지 않습니다. 자동 추출값은 참고용이므로 원본 서류와 대조하세요.</p>
+        <div id="v2DocReview" class="v2-doc-review" hidden></div>
+        <p class="v2-note">업로드한 PDF는 서버에서 텍스트만 추출하며 파일을 저장하지 않습니다. 자동 추출값은 참고용이므로 원본 서류와 대조하세요. 문서의 법원·사건번호가 현재 물건과 일치한다고 확인된 경우에만 현재 물건에 반영하고, 식별 정보가 없는 문서는 현재 금액을 사용하지 않고 별도 문서 사건으로 분리해 분석합니다.</p>
       </div>
     `;
   }
@@ -179,20 +195,90 @@
     updateButtons();
   }
 
+  function relationMessage(relation) {
+    if (relation === 'matched') return { tone: 'ok', text: '문서의 법원·사건번호가 현재 물건과 일치합니다. 추출값을 검토한 뒤 현재 물건에 명시적으로 반영하세요.' };
+    if (relation === 'mismatch') return { tone: 'warn', text: '문서의 법원·사건번호가 현재 물건과 다릅니다. 현재 물건에 자동 반영하지 않으며, 별도 문서 사건으로 분리해 분석합니다.' };
+    if (relation === 'no_identity') return { tone: 'warn', text: '문서에서 법원·사건번호를 확인할 수 없습니다. 현재 물건의 금액·입력값을 사용하지 않고 별도 문서 사건으로 분리해 분석합니다.' };
+    if (relation === 'current_is_sample') return { tone: 'warn', text: '현재 화면은 체험용 샘플입니다. 샘플에는 반영하지 않고 별도 문서 사건으로 분리해 분석합니다.' };
+    return { tone: 'warn', text: '현재 화면에 연결된 물건이 없습니다. 문서 기준 별도 사건으로 분리해 분석합니다.' };
+  }
+
+  function updateReview() {
+    const el = document.getElementById('v2DocReview');
+    if (!el) return;
+    if (!state.pending || !state.relation) {
+      el.hidden = true;
+      el.innerHTML = '';
+      return;
+    }
+    const r = state.relation;
+    const docId = r.docIdentity || {};
+    const cur = r.current || {};
+    const rawBasic = state.pending.raw?.basic || state.pending.document || {};
+    const msg = relationMessage(r.relation);
+    const matched = r.relation === 'matched';
+    const extracted = {
+      caseNo: clean(docId.caseNo) || '확인 안 됨',
+      court: clean(docId.court) || '확인 안 됨',
+      appraisal: clean(rawBasic['감정평가액']) || '미추출',
+      minBid: clean(rawBasic['최저매각가격']) || '미추출',
+    };
+    const currentLine = (cur.court && cur.caseNo) ? `${clean(cur.court)} ${clean(cur.caseNo)}${cur.itemNo ? ` · 물건 ${clean(cur.itemNo)}번` : ''}` : '없음';
+    el.hidden = false;
+    el.innerHTML = `
+      <h4>문서 연결 확인 · 추출값 검토</h4>
+      <div class="v2-doc-review-grid">
+        <div><span class="k">문서에서 추출한 법원</span><span class="v">${esc(extracted.court)}</span></div>
+        <div><span class="k">문서에서 추출한 사건번호</span><span class="v">${esc(extracted.caseNo)}</span></div>
+        <div><span class="k">문서 감정가</span><span class="v">${esc(extracted.appraisal)}</span></div>
+        <div><span class="k">문서 최저가</span><span class="v">${esc(extracted.minBid)}</span></div>
+        <div class="wide"><span class="k">현재 화면 물건 (${esc(r.currentIsSample ? '체험용 샘플' : '현재 물건')})</span><span class="v">${esc(currentLine)}</span></div>
+      </div>
+      <p class="v2-doc-review-msg ${msg.tone}" data-doc-relation="${esc(r.relation)}">${esc(msg.text)}</p>
+      <div class="v2-doc-review-actions">
+        ${matched
+          ? `<button type="button" class="v2-btn" data-doc-apply="matched">추출값을 현재 물건에 반영</button>`
+          : `<button type="button" class="v2-btn" data-doc-apply="separate">별도 문서 사건으로 분석 (현재 물건과 분리)</button>`}
+        <button type="button" class="v2-secondary-btn" data-doc-cancel>취소</button>
+      </div>
+    `;
+  }
+
+  function confirmApply(button) {
+    if (!state.pending) return;
+    const mode = button?.dataset?.docApply || 'separate';
+    const matched = mode === 'matched' && state.relation?.relation === 'matched';
+    if (button) button.disabled = true;
+    const applied = window.__auctionV2?.applyDocumentResult?.(state.pending, {
+      analyze: true,
+      relationConfirmed: matched,
+      forceSeparate: !matched,
+    });
+    if (!applied) {
+      if (button) button.disabled = false;
+      setStatus('추출한 텍스트를 분석 입력에 반영하지 못했습니다. 다시 시도해 주세요.', 'error');
+      return;
+    }
+    state.pending = null;
+    state.relation = null;
+    updateReview();
+    setStatus(matched
+      ? '추출값을 현재 물건에 반영했습니다. 자동 추출값은 원본 서류와 대조하세요.'
+      : '문서를 별도 문서 사건으로 분리해 분석했습니다. 현재 물건의 금액·입력값은 사용하지 않았습니다. 추출값은 원본과 대조하세요.', 'info');
+  }
+
   function handleSuccess(data) {
     const extraction = data?.extraction || {};
     const doc = data?.document || {};
     const length = Number(extraction.textLength || 0);
     const pagesText = extraction.pages ? `PDF ${extraction.pages}쪽` : '문서';
     const typeText = clean(doc.docType) ? `${clean(doc.docType)} · ` : '';
-    const applied = window.__auctionV2?.applyDocumentResult?.(data, { analyze: true });
-    if (!applied) {
-      setStatus('추출한 텍스트를 분석 입력에 반영하지 못했습니다. 다시 시도해 주세요.', 'error');
-      return;
-    }
     state.warnings = Array.isArray(data?.warnings) ? data.warnings : [];
     updateWarnings();
-    setStatus(`${typeText}${pagesText}에서 텍스트 ${length.toLocaleString('ko-KR')}자를 추출해 권리분석 입력에 반영했습니다. 자동 추출값은 원본과 대조하세요.`, 'info');
+    state.pending = data;
+    state.relation = window.__auctionV2?.documentRelation?.(data) || null;
+    updateReview();
+    setStatus(`${typeText}${pagesText}에서 텍스트 ${length.toLocaleString('ko-KR')}자를 추출했습니다. 아래 문서 연결 확인을 검토한 뒤 버튼으로 반영하세요.`, 'info');
   }
 
   async function extractPdf() {
@@ -275,6 +361,16 @@
     pdfBtn?.addEventListener('click', extractPdf);
     textBtn?.addEventListener('click', analyzeText);
     area?.addEventListener('input', () => { state.text = area.value; });
+    el.addEventListener('click', (event) => {
+      const applyBtn = event.target.closest?.('[data-doc-apply]');
+      if (applyBtn) { confirmApply(applyBtn); return; }
+      if (event.target.closest?.('[data-doc-cancel]')) {
+        state.pending = null;
+        state.relation = null;
+        updateReview();
+        setStatus('문서 반영을 취소했습니다. 현재 물건은 그대로 유지됩니다.', 'info');
+      }
+    });
 
     if (drop) {
       drop.addEventListener('dragover', (event) => {
@@ -306,6 +402,7 @@
       updateWarnings();
       updateFileInfo();
       updateButtons();
+      updateReview();
       return true;
     }
     el.dataset.docReady = '1';
@@ -317,6 +414,7 @@
     updateWarnings();
     updateFileInfo();
     updateButtons();
+    updateReview();
     return true;
   }
 

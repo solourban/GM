@@ -49,7 +49,11 @@
   function renderInheritedItems(report) {
     const items = Array.isArray(report?.inherited?.items) ? report.inherited.items : [];
     if (!items.length) {
-      return '<p class="v2-note">현재 입력값 기준으로 인수 추정 항목은 없습니다.</p>';
+      if (report?.confirmation?.confirmed !== true) {
+        const list = Array.isArray(report?.confirmation?.unconfirmed) ? report.confirmation.unconfirmed.join(', ') : '공식 서류, 임차인, 특수권리';
+        return `<p class="v2-note" style="color:#9a6700;">미확인 항목(${esc(list)})이 남아 있어 인수 항목이 없다고 확정할 수 없습니다(미확인).</p>`;
+      }
+      return '<p class="v2-note">확인 완료된 입력값 기준으로 인수 추정 항목은 없습니다.</p>';
     }
 
     return `
@@ -154,16 +158,19 @@
     const bidPrice = Number(report?.baedang?.bidPrice || 0);
     const surplus = Number(report?.baedang?.surplus || 0);
     const inheritedTotal = Number(report?.inherited?.total || 0);
+    const confirmed = report?.confirmation?.confirmed === true;
+    const inheritedDisplay = confirmed ? formatWon(inheritedTotal) : (inheritedTotal > 0 ? `${formatWon(inheritedTotal)} (입력 기준)` : '미확인');
 
     const html = `
       <span class="v2-badge">계산 근거</span>
       <h3>배당·인수금액 계산 근거</h3>
       <p class="v2-note">현재 입력값과 최저가 기준으로 단순 시뮬레이션한 결과입니다. 실제 배당표, 집행비용, 배당순위에 따라 달라질 수 있습니다.</p>
+      ${confirmed ? '' : '<p class="v2-note" style="color:#9a6700;">미확인 항목이 있어 인수금액은 확정값이 아닌 참고값(미확인)으로 표시됩니다.</p>'}
 
       <div class="v2-grid compact">
         <div class="v2-info"><div class="k">배당 시뮬레이션 기준금액</div><div class="v">${formatWon(bidPrice)}</div></div>
         <div class="v2-info"><div class="k">배당 후 잔여액 추정</div><div class="v">${formatWon(surplus)}</div></div>
-        <div class="v2-info"><div class="k">인수 추정 총액</div><div class="v">${formatWon(inheritedTotal)}</div></div>
+        <div class="v2-info"><div class="k">인수 추정 총액</div><div class="v">${inheritedDisplay}</div></div>
       </div>
 
       ${renderPriorityNotes(report)}

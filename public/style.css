@@ -1603,6 +1603,7 @@ input, select, button { font-family: inherit; font-size: inherit; color: inherit
 }
 .v2-clean-badge.clean { background: var(--ok-bg); color: var(--ok); }
 .v2-clean-badge.review { background: var(--warn-bg); color: #8a5a00; }
+.v2-clean-badge.pending { background: #fff7e6; color: #9a6700; border: 1px solid #fedf89; }
 .v2-clean-badge.unknown { background: #F0EFEA; color: var(--ink-3); }
 
 .v2-clean-toggle {

@@ -39,15 +39,18 @@
     return digits ? Number(digits) : 0;
   }
 
+  // 0%는 실제 0%로 표시하고, 값이 없을 때만 '-'를 표시한다.
   function percent(value) {
-    const n = Number(value || 0);
-    return n > 0 ? `${n.toFixed(1)}%` : '-';
+    if (value === null || value === undefined || value === '' || typeof value === 'boolean') return '-';
+    const n = Number(value);
+    if (!Number.isFinite(n) || n < 0) return '-';
+    return `${n.toFixed(1)}%`;
   }
 
   function discountRate(candidate) {
     const minBid = numberValue(candidate?.minBid);
     const appraisal = numberValue(candidate?.appraisal);
-    return minBid && appraisal ? (minBid / appraisal) * 100 : 0;
+    return minBid && appraisal ? Math.max(0, 100 - (minBid / appraisal) * 100) : NaN;
   }
 
   function propertyTypes() {

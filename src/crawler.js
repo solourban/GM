@@ -431,7 +431,7 @@ function buildCaseItems({ goodsList = [], objectsList = [], deadlines = [] } = {
   });
   seqs.sort((a, b) => Number(a) - Number(b));
 
-  return seqs.map((seq) => {
+  const items = seqs.map((seq) => {
     const gd = goodsBySeq.get(seq) || {};
     const obj = objectsBySeq.get(seq) || {};
     const appraisalAmount = toAmount(gd.aeeEvlAmt) || toAmount(obj.aeeEvlAmt);
@@ -446,9 +446,12 @@ function buildCaseItems({ goodsList = [], objectsList = [], deadlines = [] } = {
       itemNo: seq,
       dspslGdsSeq: seq,
       dspslObjctSeq: seq,
+      // 대법원 응답의 dspslGdsSeq는 평가그룹(일괄매각 묶음) 번호다. 일괄매각이면 여러 물건번호가
+      // 같은 gdsGroupSeq·감정가(묶음 전체 기준)를 공유하고 dspslGdsRmk에 '일괄매각' 문구가 내려온다.
       gdsGroupSeq: normalizeItemNo(gd.dspslGdsSeq) || '',
       maemulSer: seq,
       objectSeq: seq,
+      remark: String(gd.dspslGdsRmk || obj.dspslGdsRmk || '').trim(),
       saleScheduled: Boolean(saleDateRaw),
       appraisalAmount,
       minPrice,
@@ -474,6 +477,27 @@ function buildCaseItems({ goodsList = [], objectsList = [], deadlines = [] } = {
       dspslUsgNm: gd.auctnGdsUsgCd ? getUsageName(gd.lclDspslGdsLstUsgCd, gd.mclDspslGdsLstUsgCd) : (obj.auctnLstNm || ''),
     };
   });
+
+  // 일괄매각 표시: 같은 평가그룹(gdsGroupSeq)을 공유하는 물건번호 묶음과 일괄매각 문구를 대조한다.
+  const groups = new Map();
+  items.forEach((item) => {
+    if (!item.gdsGroupSeq) return;
+    if (!groups.has(item.gdsGroupSeq)) groups.set(item.gdsGroupSeq, []);
+    groups.get(item.gdsGroupSeq).push(item);
+  });
+  items.forEach((item) => {
+    const members = item.gdsGroupSeq ? (groups.get(item.gdsGroupSeq) || [item]) : [item];
+    const sharedGroup = members.length > 1;
+    const sameAppraisal = sharedGroup && new Set(members.map((m) => m.appraisalAmount)).size === 1;
+    const remarked = members.some((m) => /일괄매각/.test(m.remark || ''));
+    item.groupItemCount = members.length;
+    item.groupItemNos = members.map((m) => m.itemNo);
+    item.batchSale = sharedGroup && (remarked || sameAppraisal);
+    item.batchSaleBasis = item.batchSale
+      ? [remarked ? '일괄매각 문구' : '', sameAppraisal ? '공유 감정가' : ''].filter(Boolean).join(' · ')
+      : '';
+  });
+  return items;
 }
 
 async function populateCase(result, { courtName, cortOfcCd, csNo, itemNo = '' }) {
@@ -542,7 +566,7 @@ async function populateCase(result, { courtName, cortOfcCd, csNo, itemNo = '' })
   result.dataNotes = {
     rights: '대법원 사건내역 조회는 등기부 권리 목록을 제공하지 않습니다. 권리 항목은 미확인 상태이며 등기부등본·매각물건명세서로 입력해야 합니다.',
     tenants: '이해관계인·임차인 목록은 사건 단위 응답이라 물건별 구분이 제공되지 않습니다.',
-    items: '감정가·최저가·유찰횟수는 물건번호별 사건내역 응답 기준입니다.',
+    items: '감정가·최저가·유찰횟수는 물건번호별 사건내역 응답 기준입니다. 일괄매각 물건은 여러 물건번호가 같은 평가그룹(dspslGdsSeq)과 묶음 전체 감정가를 공유합니다.',
   };
 
   if (selected) {

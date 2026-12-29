@@ -56,10 +56,21 @@
     return n ? `${n.toFixed(1)}%` : '-';
   }
 
-  function riskLabel(level) {
+  function riskLabel(level, report = null) {
+    if (report && report.confirmation?.confirmed !== true) return '판단 보류 (미확인 항목 있음)';
     if (level === 'danger') return '높음';
     if (level === 'warn') return '주의';
     return '낮음';
+  }
+
+  function isReportConfirmed(report) {
+    return report?.confirmation?.confirmed === true;
+  }
+
+  function inheritedTextFor(report) {
+    const total = numberValue(report?.inherited?.total);
+    if (isReportConfirmed(report)) return money(total);
+    return total > 0 ? `${money(total)} (입력 기준 · 미확인 항목 있음)` : '미확인';
   }
 
   function caseLabel(report) {
@@ -69,9 +80,13 @@
   }
 
   function bidPlanStorageKey(report) {
+    const scope = window.__auctionItemScope;
+    const fromScope = scope?.fromReport?.(report)?.key;
+    if (fromScope) return `${BID_PLAN_STORAGE_PREFIX}${fromScope}`;
     const court = clean(report?.court || report?.raw?.court || '');
     const caseNo = clean(report?.case || report?.caseNo || '');
-    const key = [court, caseNo].filter(Boolean).join(':') || 'unknown';
+    const itemNo = clean(report?.itemNo || report?.raw?.selectedItemNo || report?.basic?.['물건번호'] || '').replace(/[^0-9]/g, '');
+    const key = ([court, caseNo].filter(Boolean).join(':') || 'unknown') + (itemNo ? `#${itemNo}` : '');
     return `${BID_PLAN_STORAGE_PREFIX}${key}`;
   }
 
@@ -181,7 +196,9 @@
   function loadDateCandidateMemo(candidate) {
     try {
       if (!candidate?.caseNo) return '';
-      const key = `${DATE_CANDIDATE_MEMO_PREFIX}${compact(candidate.caseNo)}`;
+      const itemNo = clean(candidate?.itemNo).replace(/[^0-9]/g, '');
+      const base = compact(candidate.caseNo);
+      const key = `${DATE_CANDIDATE_MEMO_PREFIX}${itemNo ? `${base}#${itemNo}` : base}`;
       return clean(sessionStorage.getItem(key) || localStorage.getItem(key) || candidate.memo || '');
     } catch (_) {
       return clean(candidate?.memo || '');
@@ -276,13 +293,16 @@
     const rights = Array.isArray(report?.rights) ? report.rights : [];
     const hasDaehangTenant = tenants.some((tenant) => tenant.daehang === '있음');
     const hasSpecialRight = rights.some((right) => right.status === '인수');
+    const confirmed = isReportConfirmed(report);
+    const unconfirmed = Array.isArray(report?.confirmation?.unconfirmed) ? report.confirmation.unconfirmed.join(', ') : '확인 정보 없음';
 
     if (level === 'danger' && hasDaehangTenant) return '대항력 임차인 또는 미배당 보증금 인수 가능성이 있어 단순 최저가 입찰은 위험합니다.';
     if (level === 'danger' && hasSpecialRight) return '인수 가능 권리가 있어 원본 서류 확인 전 입찰을 보류해야 합니다.';
     if (level === 'danger') return '고위험으로 분류되어 인수금액과 권리관계 재확인이 필요합니다.';
+    if (!confirmed) return `판단 보류 (미확인 항목 있음: ${unconfirmed}). 공식 서류·임차인·특수권리를 확인한 뒤 다시 판단해야 합니다.`;
     if (level === 'warn') return '확인 필요 항목이 있어 입력값과 원본 서류를 대조해야 합니다.';
     if (inheritedTotal > 0) return '인수 추정금액이 있으므로 실질 부담액 기준으로 판단해야 합니다.';
-    if (minBid > 0) return '현재 입력값 기준 큰 인수 위험은 낮으나, 원본 서류 최종 확인이 필요합니다.';
+    if (minBid > 0) return '확인 완료된 입력값 기준 큰 인수 위험은 낮으나, 원본 서류 최종 확인이 필요합니다.';
     return '최저가 또는 기본정보가 부족해 원본 서류 확인이 필요합니다.';
   }
 
@@ -497,17 +517,29 @@
       riskLevel: report?.risk?.level || 'ok',
     });
     const lines = [];
+    const scopeApi = window.__auctionItemScope;
+    const identity = scopeApi?.fromReport?.(report) || {};
+    const sync = scopeApi?.syncStatus?.(report) || { key: identity.key || '', active: '', synced: false, mismatch: false };
 
     lines.push('[낙찰노트 입찰 검토 요약]');
     lines.push(`사건: ${caseLabel(report) || '미확인'}`);
-    lines.push(`위험도: ${riskLabel(report?.risk?.level)}`);
+    lines.push(`물건번호: ${identity.itemNo ? `${identity.itemNo}번` : '미확인'}`);
+    if (report?.sample === true) lines.push('샘플: 체험용 가상 데이터 — 실제 경매 물건 아님 · 저장·추천·지역 통계 제외');
+    lines.push(`동기화: 현재 key ${sync.key || '미확인'} / 임시 key ${sync.active || '없음'} → ${sync.mismatch ? '불일치(이전 입지·시세·판단 결과 사용 차단)' : (sync.synced ? '일치' : '확인 중')}`);
+    lines.push(`판단 근거: ${isReportConfirmed(report) ? '확인 완료된 입력 기준' : `미확인 항목 있음(${clean((report?.confirmation?.unconfirmed || []).join(', ')) || '공식 서류·임차인·특수권리'}) → 판단 보류`}`);
+    lines.push(`위험도: ${riskLabel(report?.risk?.level, report)}`);
     lines.push(`최저가: ${money(minBid)}`);
-    lines.push(`인수 추정금액: ${money(inheritedTotal)}`);
-    lines.push(`최저가 기준 실질 부담: ${money(practicalBurden)}`);
-    if (upper) lines.push(`검토상한가 기준 실질 부담: ${money(upperTotal)}`);
-    appendFinalJudgmentSummary(lines);
-    appendLocationSummary(lines);
-    appendMolitTradeSummary(lines);
+    lines.push(`인수 추정금액: ${inheritedTextFor(report)}`);
+    lines.push(`최저가 기준 실질 부담: ${isReportConfirmed(report) ? money(practicalBurden) : (inheritedTotal > 0 ? money(practicalBurden) : '미확인')}`);
+    if (upper) lines.push(`검토상한가 기준 실질 부담: ${isReportConfirmed(report) ? money(upperTotal) : '미확인(인수금액 확인 전)'}`);
+    if (sync.mismatch) {
+      lines.push('');
+      lines.push('※ 현재 물건 key와 임시 데이터 key가 일치하지 않아 이전 입지·실거래가·종합판단은 사용하지 않았습니다.');
+    } else {
+      appendFinalJudgmentSummary(lines);
+      appendLocationSummary(lines);
+      appendMolitTradeSummary(lines);
+    }
     appendDateCandidateSummary(lines);
     appendCandidateStackSummary(lines);
     appendSavedTopFiveSummary(lines);
@@ -515,15 +547,21 @@
       lines.push('');
       lines.push('입찰가·자금 계산:');
       lines.push(`- 입찰 예정가: ${money(plannedBid)}`);
+      if (minBid > 0 && plannedBid < minBid) lines.push(`- 입찰 가능 여부: 입찰 불가 (최저매각가격 ${money(minBid)} 미만)`);
       lines.push(`- 입찰보증금(${bidDepositBasisLabel}의 ${plannedBidDepositRate}%): ${money(plannedBidDeposit)}`);
       lines.push(`- 입찰가+인수 포함 부담: ${money(plannedTotal)}`);
       if (bidPlan?.totalAcquisitionCost) lines.push(`- 총 취득비용: ${money(bidPlan.totalAcquisitionCost)}`);
       if (bidPlan?.loanAmount) lines.push(`- 대출 반영액: ${money(bidPlan.loanAmount)}`);
       if (bidPlan?.requiredCash) lines.push(`- 필요 현금: ${money(bidPlan.requiredCash)}`);
-      if (bidPlan?.expectedSalePrice) lines.push(`- 예상 매도가: ${money(bidPlan.expectedSalePrice)}`);
-      if (bidPlan?.expectedSalePrice) lines.push(`- 세후수익: ${signedWon(bidPlan.afterTaxProfit)}`);
-      if (profitGrade) lines.push(`- 수익 등급: ${clean(profitGrade.label)} (${clean(profitGrade.range)})`);
-      if (bidPlan?.expectedSalePrice && bidPlan?.requiredCash) lines.push(`- 수익률: ${ratio(bidPlan.roi)}`);
+      if (bidPlan?.expectedSalePrice) lines.push(`- 적용 매도가: 예상 매도가 ${money(bidPlan.expectedSalePrice)} (현재 입찰가 수익성 계산용)`);
+      else lines.push('- 적용 매도가: 예상 매도가 미입력 — 수익·수익률 미계산');
+      if (bidPlan?.targetSalePrice > 0) lines.push(`- 목표 매도가: ${money(bidPlan.targetSalePrice)} (최대 응찰가 역산에만 사용)`);
+      if (bidPlan?.belowMinBid) lines.push('- 세후수익·수익률: 입찰 불가 (최저가 미만)');
+      else {
+        if (bidPlan?.expectedSalePrice) lines.push(`- 세후수익: ${signedWon(bidPlan.afterTaxProfit)}`);
+        if (profitGrade) lines.push(`- 수익 등급: ${clean(profitGrade.label)} (${clean(profitGrade.range)})`);
+        if (bidPlan?.expectedSalePrice && bidPlan?.requiredCash) lines.push(`- 수익률: ${ratio(bidPlan.roi)}`);
+      }
       lines.push(`- 판단: ${bidPlan?.message || plannedMessage}`);
       lines.push('- 주의: 대출 가능 여부와 세금은 참고값이며 금융기관·세무 확인이 필요합니다.');
     }

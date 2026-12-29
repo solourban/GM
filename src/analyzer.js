@@ -5,6 +5,29 @@
 const MALSO_KEYWORDS = ['근저당', '저당', '가압류', '압류', '담보가등기', '경매개시결정'];
 const ALWAYS_INHERIT = ['유치권', '법정지상권', '분묘기지권'];
 
+// '미입력(미확인)'과 '확인 완료 · 해당 없음'을 구분하기 위한 명시적 확인 항목.
+// 셋 중 하나라도 확인되지 않으면 위험도·권리클린·인수금액 0원을 확정으로 표시하지 않는다.
+const CONFIRMATION_ITEMS = [
+  { key: 'officialDocs', label: '공식 서류(등기부·매각물건명세서·현황조사서)' },
+  { key: 'tenants', label: '임차인' },
+  { key: 'specials', label: '특수권리' },
+];
+const PENDING_LABEL = '판단 보류 (미확인 항목 있음)';
+
+function normalizeConfirmations(value) {
+  const src = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+  const out = {};
+  CONFIRMATION_ITEMS.forEach(({ key }) => { out[key] = src[key] === true; });
+  return out;
+}
+
+function buildConfirmation(value) {
+  const flags = normalizeConfirmations(value);
+  const items = CONFIRMATION_ITEMS.map(({ key, label }) => ({ key, label, confirmed: flags[key] }));
+  const unconfirmed = items.filter((item) => !item.confirmed).map((item) => item.label);
+  return { ...flags, confirmed: unconfirmed.length === 0, items, unconfirmed };
+}
+
 const SMALL_TENANT_REGION_KEYS = ['seoul', 'overcrowded', 'metro', 'other'];
 
 const SMALL_TENANT_REGION_LABELS = {
@@ -479,7 +502,7 @@ function manualTenantRows(manual = {}) {
 
 function normalizeAnalyzePayload(input, fallbackRegion = 'other') {
   if (!input || typeof input !== 'object' || !input.raw || typeof input.raw !== 'object') {
-    return { raw: input || {}, region: fallbackRegion || 'other' };
+    return { raw: input || {}, region: fallbackRegion || 'other', confirmations: input?.confirmations };
   }
 
   const raw = input.raw || {};
@@ -499,6 +522,7 @@ function normalizeAnalyzePayload(input, fallbackRegion = 'other') {
       tenants,
     },
     region: input.region || fallbackRegion || 'other',
+    confirmations: manual.confirmations,
   };
 }
 
@@ -745,6 +769,16 @@ function assessRisk(rights, tenants, inherited, minBid, malso) {
   return { level, flags };
 }
 
+function applyConfirmationToRisk(risk, confirmation) {
+  if (confirmation.confirmed) return risk;
+  const pendingMsg = `미확인 항목이 있어 판단을 보류했습니다: ${confirmation.unconfirmed.join(' · ')}`;
+  const concrete = risk.flags.filter((flag) => flag.sev !== 'ok');
+  return {
+    level: risk.level,
+    flags: [{ sev: 'warn', msg: pendingMsg }, ...concrete],
+  };
+}
+
 function recommendBid(appraisal, minBid, inheritedTotal) {
   const safeAppraisal = Math.max(0, Number(appraisal || 0));
   const safeMinBid = Math.max(0, Number(minBid || 0));
@@ -758,6 +792,7 @@ function recommendBid(appraisal, minBid, inheritedTotal) {
 
 function generateExplanation(rep) {
   const lines = [];
+  const confirmed = Boolean(rep.confirmation?.confirmed);
   if (rep.malso) {
     lines.push(
       `<p><b>1. 말소기준권리</b><br>` +
@@ -774,8 +809,10 @@ function generateExplanation(rep) {
       `${inheritList.map((r) => r.type).join(', ')}는 낙찰자 인수 가능성이 있습니다. ` +
       `입력값 기준 인수 추정금액은 ${formatMoney(rep.inherited.total)}입니다.</p>`
     );
+  } else if (!confirmed) {
+    lines.push(`<p><b>2. 인수 권리</b><br>미확인 항목(${rep.confirmation?.unconfirmed?.join(', ') || '-'})이 있어 낙찰자가 인수할 선순위 권리가 없다고 단정할 수 없습니다.</p>`);
   } else {
-    lines.push(`<p><b>2. 인수 권리</b><br>입력값 기준으로는 낙찰자가 인수할 선순위 권리가 뚜렷하게 보이지 않습니다.</p>`);
+    lines.push(`<p><b>2. 인수 권리</b><br>확인 완료된 입력값 기준으로는 낙찰자가 인수할 선순위 권리가 없습니다.</p>`);
   }
   if (rep.tenants.length) {
     const daehang = rep.tenants.filter((t) => t.daehang === '있음');
@@ -788,13 +825,17 @@ function generateExplanation(rep) {
     } else {
       lines.push(`<p><b>3. 임차인</b><br>입력값 기준으로는 후순위 임차인으로 보입니다. 전입일·확정일자·배당요구 여부를 원본에서 재확인하세요.</p>`);
     }
+  } else if (!confirmed) {
+    lines.push('<p><b>3. 임차인</b><br>임차인 확인이 완료되지 않아 임차인이 없다고 단정할 수 없습니다.</p>');
   }
-  const total = {
-    ok: '입력값 기준으로 큰 인수 위험은 보이지 않습니다. 다만 원본 서류와 등기부 확인은 필수입니다.',
-    warn: `인수 추정금액 ${formatMoney(rep.inherited.total)}을 실질 투자비에 반영해 판단하세요.`,
-    danger: `대항력 임차인 또는 인수 가능 권리가 있습니다. 표시된 인수 추정금액은 배당 후 미배당액 기준의 1차 추정이며, 실제 배당 결과에 따라 보증금 전액 인수 가능성까지 확인해야 합니다.`,
-  }[rep.risk.level] || '원본 서류 재확인이 필요합니다.';
-  lines.push(`<p><b>4. 총평 · ${rep.risk.level.toUpperCase()}</b><br>${total}</p>`);
+  const total = !confirmed
+    ? `${PENDING_LABEL}: ${(rep.confirmation?.unconfirmed || []).join(', ')} 확인이 필요해 위험도·인수금액을 확정하지 않았습니다.`
+    : ({
+      ok: '확인 완료된 입력값 기준으로 큰 인수 위험은 보이지 않습니다. 다만 원본 서류와 등기부 확인은 필수입니다.',
+      warn: `인수 추정금액 ${formatMoney(rep.inherited.total)}을 실질 투자비에 반영해 판단하세요.`,
+      danger: `대항력 임차인 또는 인수 가능 권리가 있습니다. 표시된 인수 추정금액은 배당 후 미배당액 기준의 1차 추정이며, 실제 배당 결과에 따라 보증금 전액 인수 가능성까지 확인해야 합니다.`,
+    }[rep.risk.level] || '원본 서류 재확인이 필요합니다.');
+  lines.push(`<p><b>4. 총평 · ${confirmed ? rep.risk.level.toUpperCase() : '판단 보류'}</b><br>${total}</p>`);
   if (rep.smallTenantCriteria?.note) {
     lines.push(`<p><b>5. 소액임차인 기준</b><br>${rep.smallTenantCriteria.note}</p>`);
   }
@@ -806,6 +847,7 @@ function analyzeCase(raw, region = 'other') {
   const normalized = normalizeAnalyzePayload(safeInput, region);
   const safeRaw = normalized.raw && typeof normalized.raw === 'object' && !Array.isArray(normalized.raw) ? normalized.raw : {};
   const effectiveRegion = cleanText(normalized.region || region || 'other') || 'other';
+  const confirmation = buildConfirmation(normalized.confirmations);
   const rights = normalizeRights(safeRaw.rights);
   const tenantsRaw = normalizeTenants(safeRaw.tenants);
   const malso = findMalso(rights);
@@ -818,13 +860,33 @@ function analyzeCase(raw, region = 'other') {
 
   const smallTenantCriteria = resolveSmallTenantCriteria({ date: malso?.date || '', region: effectiveRegion });
   const baedang = simulateBaedang(minBid || appraisal || 100_000_000, analyzedRights, tenants, effectiveRegion, smallTenantCriteria);
-  const inherited = calculateInherited(analyzedRights, tenants);
-  const risk = assessRisk(analyzedRights, tenants, inherited, minBid, malso);
+  const inheritedBase = calculateInherited(analyzedRights, tenants);
+  const inherited = {
+    ...inheritedBase,
+    confirmed: confirmation.confirmed,
+    status: confirmation.confirmed ? 'confirmed' : 'unconfirmed',
+  };
+  const risk = applyConfirmationToRisk(assessRisk(analyzedRights, tenants, inherited, minBid, malso), confirmation);
   const bidRec = recommendBid(appraisal, minBid, inherited.total);
+  const judgment = confirmation.confirmed
+    ? {
+      status: 'confirmed',
+      label: '확인 완료',
+      verdict: risk.level === 'danger' ? '위험도 높음' : risk.level === 'warn' ? '위험도 주의' : '위험도 낮음',
+      inheritedStatus: 'confirmed',
+    }
+    : {
+      status: 'pending',
+      label: PENDING_LABEL,
+      verdict: PENDING_LABEL,
+      inheritedStatus: 'unconfirmed',
+    };
 
   const pre = {
     case: safeRaw.caseNo,
     court: safeRaw.court,
+    sample: safeRaw.sample === true,
+    priceAssumed: !(Number(minBid) > 0) && !(Number(appraisal) > 0),
     itemNo: cleanText(safeRaw.selectedItemNo || basic['물건번호'] || ''),
     itemCount: Number(safeRaw.itemCount || 0),
     basic,
@@ -834,6 +896,8 @@ function analyzeCase(raw, region = 'other') {
     smallTenantCriteria,
     baedang,
     inherited,
+    confirmation,
+    judgment,
     risk,
     bidRec,
     url: safeRaw.url,
@@ -848,6 +912,9 @@ module.exports = {
   formatMoney,
   resolveSmallTenantCriteria,
   normalizeRegionKey,
+  CONFIRMATION_ITEMS,
+  PENDING_LABEL,
+  buildConfirmation,
   SMALL_TENANT_SCHEDULE,
   CHOI_U_SEON,
   __test: {

@@ -131,9 +131,9 @@ const allocation = read('public/app-v2-allocation.js');
 const displayFix = read('public/app-v2-display-fix.js');
 [
   'const esc = (value)',
-  '${esc(riskLabel(level))}',
+  '${esc(riskLabel(level, report))}',
   '${esc(money(minBid))}',
-  '${esc(money(practicalBurden))}',
+  '${esc(practicalText)}',
   '${esc(`입력 임차인 ${tenants}명, 인수 가능 항목 ${inheritedItems}건 기준입니다.`)}',
   'function decisionStrip(label, message, tone = \'neutral\')',
   '<strong>${esc(message)}</strong>',
@@ -145,10 +145,10 @@ const displayFix = read('public/app-v2-display-fix.js');
 const riskBrief = read('public/app-v2-risk-brief.js');
 [
   'function esc(value)',
-  '${esc(riskLabel(level))}',
-  '${esc(money(inheritedTotal))}',
-  '${esc(money(practicalBurden))}',
-  '${esc(actionLevel(report))}',
+  '${esc(riskLabel(level, report))}',
+  '${esc(inheritedText)}',
+  '${esc(burdenText)}',
+  '${esc(confirmed ? actionLevel(report) :',
   'reasons.map((reason) => `<li>${esc(reason)}</li>`).join',
 ].forEach((needle) => requireIncludes(riskBrief, needle, `risk brief ${needle}`));
 

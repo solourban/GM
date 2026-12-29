@@ -47,7 +47,9 @@
     const court = normalizeCourt(state.raw.court || basic['법원'] || state.court || state.form?.court || '');
     const itemNo = clean(state.raw.selectedItemNo || basic['물건번호'] || state.report?.itemNo || '').replace(/[^0-9]/g, '');
     if (!court || !caseNo) return '';
-    return `${STORAGE_PREFIX}${court}:${year || 'no-year'}:${caseNo}${itemNo ? `#${itemNo}` : ''}`;
+    const scope = window.__auctionItemScope;
+    const canonical = scope?.fromSource?.({ court, caseNo, itemNo })?.key || `${court}:${caseNo}${itemNo ? `#${itemNo}` : ''}`;
+    return `${STORAGE_PREFIX}${canonical}`;
   }
 
   function readSession(key) {

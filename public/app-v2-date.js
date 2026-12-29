@@ -69,9 +69,11 @@
     return Number.isFinite(n) && n > 0 ? `${n.toLocaleString('ko-KR')}원` : '-';
   }
 
+  // 0%는 실제 0%로 표시하고, 값이 없거나 계산할 수 없을 때만 '-'를 표시한다.
   function percent(value) {
-    const n = Number(value || 0);
-    if (!Number.isFinite(n) || n <= 0) return '-';
+    if (value === null || value === undefined || value === '' || typeof value === 'boolean') return '-';
+    const n = Number(value);
+    if (!Number.isFinite(n) || n < 0) return '-';
     return `${n.toFixed(1)}%`;
   }
 
@@ -101,13 +103,18 @@
   function candidateMinBidRate(item) {
     const minBid = numberValue(item?.minBid);
     const appraisal = numberValue(item?.appraisal);
-    return minBid && appraisal ? (minBid / appraisal) * 100 : 0;
+    return minBid && appraisal ? (minBid / appraisal) * 100 : NaN;
   }
 
   // 감정가 대비 최저가 비율이 70%면 할인율은 30%다.
   function candidateDiscountRate(item) {
     const rate = candidateMinBidRate(item);
-    return rate > 0 ? Math.max(0, 100 - rate) : 0;
+    return Number.isFinite(rate) ? Math.max(0, 100 - rate) : NaN;
+  }
+
+  function totalMatchedCount() {
+    const matched = Number(state.meta?.matchedCount || 0);
+    return matched > 0 ? matched : state.items.length;
   }
 
   function visibleItems() {
@@ -221,11 +228,11 @@
           <div class="v2-info-box"><span>최저가 최저 후보</span><strong>${esc(lowestMinBid?.item?.caseNo || '-')}${lowestMinBid?.item?.itemNo ? ` · ${esc(lowestMinBid.item.itemNo)}번` : ''}</strong><small>${formatWon(lowestMinBid?.item?.minBid)}</small></div>
           <div class="v2-info-box"><span>할인율 큰 후보</span><strong>${esc(lowestRate?.item?.caseNo || '-')}${lowestRate?.item?.itemNo ? ` · ${esc(lowestRate.item.itemNo)}번` : ''}</strong><small>최저가율 ${percent(candidateMinBidRate(lowestRate?.item))} · 할인율 ${percent(lowestRate?.value)}</small></div>
           <div class="v2-info-box"><span>유찰 최다 후보</span><strong>${esc(mostFailed?.item?.caseNo || '-')}</strong><small>${esc(mostFailed?.item?.failCount ?? '-')}회</small></div>
-          <div class="v2-info-box"><span>주거형 후보</span><strong>${housingCount}건</strong><small>전체 ${items.length}건 중</small></div>
+          <div class="v2-info-box"><span>주거형 후보</span><strong>${housingCount}건</strong><small>표시 ${items.length}건 중</small></div>
         </div>
         <ul class="v2-list">
           <li>전체 후보 평균 최저가: ${formatWon(avgMinBid)}</li>
-          <li>현재 표시 후보: ${items.length}건 / 전체 ${state.items.length}건</li>
+          <li>현재 표시 후보: ${items.length}건 / 전체 ${totalMatchedCount()}개 물건 중</li>
           <li>${esc(selectedComparisonText(avgMinBid))}</li>
         </ul>
       </section>
@@ -307,6 +314,7 @@
                 <span><small>할인율</small><b>${percent(candidateDiscountRate(item))}</b></span>
                 <span><small>유찰</small><b>${esc(item.failCount ?? '-')}회</b></span>
               </div>
+              ${item.batchGroup ? `<p class="v2-note" style="margin:6px 0 0;">${esc(item.batchGroupLabel || `일괄매각 묶음 ${item.batchGroupCount}건`)}</p>` : ''}
               <p class="v2-date-item-reasons">${esc(reasons || '추가 확인 필요')}</p>
               <button type="button" class="v2-small-btn" data-date-search-case="${esc(item.caseNo || '')}" data-date-search-item="${esc(item.itemNo || '')}" data-date-search-court="${esc(item.court || state.meta?.court || state.form.court || '')}" data-date-search-address="${esc(item.address || '')}" ${disabled}>이 물건 조회</button>
             </article>
@@ -334,7 +342,7 @@
                 <tr data-selected-candidate="${isSelected ? '1' : '0'}">
                   <td>${isSelected ? '<span class="v2-badge">선택됨</span>' : '-'}</td>
                   <td>${esc(item.score ?? '-')}</td>
-                  <td>${esc(item.caseNo || '-')}${item.itemNo ? `<br><small>물건 ${esc(item.itemNo)}번</small>` : ''}<br><small>${esc(item.address || '')}</small></td>
+                  <td>${esc(item.caseNo || '-')}${item.itemNo ? `<br><small>물건 ${esc(item.itemNo)}번</small>` : ''}${item.batchGroup ? `<br><small>일괄매각 묶음 ${esc(item.batchGroupCount)}건</small>` : ''}<br><small>${esc(item.address || '')}</small></td>
                   <td>${esc(item.saleDate || '-')}</td>
                   <td>${esc(item.usage || '-')}</td>
                   <td>${formatWon(item.minBid)}</td>
@@ -391,8 +399,8 @@
         <section class="v2-result-card" id="v2DateResultCard">
           <span class="v2-badge">매각기일</span>
           <h3>조회 결과</h3>
-          <p class="v2-note">${esc(state.meta?.court || state.form.court)} ${displayDate(state.meta?.start || '')} ~ ${displayDate(state.meta?.end || '')} / 표시 ${displayItems.length}건 · 전체 ${state.items.length}건</p>
-          <p class="v2-note" data-date-source-line>출처: ${esc(state.meta?.source?.provider || '대법원 법원경매정보 매각기일 목록')} · 조회 시점: ${esc(formatFetchedAt(state.meta?.fetchedAt))}${state.meta?.maxItemsPerCase ? ` · 같은 사건은 물건번호별 최대 ${esc(state.meta.maxItemsPerCase)}건` : ''}</p>
+          <p class="v2-note" data-date-count-line>${esc(state.meta?.court || state.form.court)} ${displayDate(state.meta?.start || '')} ~ ${displayDate(state.meta?.end || '')} / 전체 ${totalMatchedCount()}개 물건 중 ${displayItems.length}건 표시${state.meta?.maxItemsPerCase ? ` (사건당 최대 ${esc(state.meta.maxItemsPerCase)}건)` : ''}</p>
+          <p class="v2-note" data-date-source-line>출처: ${esc(state.meta?.source?.provider || '대법원 법원경매정보 매각기일 목록')} · 조회 시점: ${esc(formatFetchedAt(state.meta?.fetchedAt))}${state.meta?.extractedCount && state.meta.extractedCount !== state.meta.matchedCount ? ` · 응답 물건 ${esc(state.meta.extractedCount)}개 중 조건 충족 ${esc(state.meta.matchedCount)}개` : ''}</p>
           <p class="v2-note">검증 상태: 요청 법원과 응답 법원이 다르면 결과를 표시하지 않습니다. 목록의 유찰횟수는 회차-1 기준(기본정보와 동일)이며, 할인율 = 1 − 최저가율입니다.</p>
           ${renderSortControls(state.items)}
           ${queriedEmpty ? renderQueriedEmptyState() : renderRows(displayItems)}
@@ -476,7 +484,7 @@
       if (!res.ok || !data.ok) throw new Error(data.error || '조회 실패');
       if (!sameCourt(data.court || court, court)) throw new Error('응답 법원 불일치');
       state.items = Array.isArray(data.items) ? data.items : [];
-      state.meta = { court: data.court || court, start: data.start || start, end: data.end || end, fetchedAt: clean(data.fetchedAt || ''), source: data.source || null, maxItemsPerCase: Number(data.maxItemsPerCase || 0) };
+      state.meta = { court: data.court || court, start: data.start || start, end: data.end || end, fetchedAt: clean(data.fetchedAt || ''), source: data.source || null, maxItemsPerCase: Number(data.maxItemsPerCase || 0), matchedCount: Number(data.matchedCount || (state.items.length && data.count === state.items.length ? data.count : 0)), extractedCount: Number(data.extractedCount || 0), limit: Number(data.limit || 0) };
       state.empty = Boolean(data.empty) || !state.items.length;
       state.emptyReason = clean(data.emptyReason || '');
       state.message = state.items.length ? '매각기일 조회가 완료되었습니다.' : '정상 조회됐지만 조건에 맞는 후보가 없습니다. 기간이나 조건을 바꿔 다시 조회해 주세요.';

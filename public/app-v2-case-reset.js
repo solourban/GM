@@ -58,6 +58,7 @@
       tenants: [{ name: '', moveIn: '', fixed: '', deposit: '' }],
       specials: [],
       specReview: { occupants: [], specialRights: [], takeoverNotes: [] },
+      confirmations: { officialDocs: false, tenants: false, specials: false },
     };
   }
 
@@ -89,8 +90,11 @@
     const caseNo = normalizeCaseNo(rawCaseNo, rawYear);
     const year = yearFromCaseNo(caseNo, rawYear);
     const court = normalizeCourt(s.raw.court || basic['법원'] || s.court || s.form?.court || '');
+    const itemNo = clean(s.raw.selectedItemNo || basic['물건번호'] || s.selectedItemNo || '').replace(/[^0-9]/g, '');
     if (!court || !caseNo) return null;
-    return { court, year, caseNo, key: `${STORAGE_PREFIX}${court}:${year || 'no-year'}:${caseNo}` };
+    const scope = window.__auctionItemScope;
+    const canonical = scope?.fromSource?.({ court, caseNo, itemNo })?.key || `${court}:${caseNo}${itemNo ? `#${itemNo}` : ''}`;
+    return { court, year, caseNo, itemNo, key: `${STORAGE_PREFIX}${canonical}` };
   }
 
   function identityFromSearchForm() {
@@ -99,7 +103,13 @@
     const caseNo = normalizeCaseNo(document.getElementById('saSerV2')?.value || '', rawYear);
     const year = yearFromCaseNo(caseNo, rawYear);
     if (!court || !caseNo) return null;
-    return { court, year, caseNo, key: `${STORAGE_PREFIX}${court}:${year || 'no-year'}:${caseNo}` };
+    const current = currentCaseIdentity();
+    const pendingItemNo = clean(state()?.pendingItemNo || '').replace(/[^0-9]/g, '');
+    const sameCase = current && current.court === court && current.caseNo === caseNo;
+    const itemNo = pendingItemNo || (sameCase ? clean(current.itemNo) : '');
+    const scope = window.__auctionItemScope;
+    const canonical = scope?.fromSource?.({ court, caseNo, itemNo })?.key || `${court}:${caseNo}${itemNo ? `#${itemNo}` : ''}`;
+    return { court, year, caseNo, itemNo, key: `${STORAGE_PREFIX}${canonical}` };
   }
 
   function currentCaseKey(identity = currentCaseIdentity()) {
@@ -111,14 +121,23 @@
     const report = s?.report || {};
     const raw = s?.raw || {};
     const basic = raw.basic || {};
+    const itemNos = [
+      identity?.itemNo,
+      clean(raw.selectedItemNo || basic['물건번호'] || s?.selectedItemNo || '').replace(/[^0-9]/g, ''),
+      clean(report.itemNo || report.raw?.selectedItemNo || '').replace(/[^0-9]/g, ''),
+    ].filter(Boolean);
     const pairs = [
       [identity?.court, identity?.caseNo],
       [clean(raw.court || basic['법원']), clean(raw.caseNo || basic['사건번호'])],
       [clean(report.court || report.raw?.court), clean(report.case || report.caseNo)],
-    ];
-    return Array.from(new Set(pairs
-      .filter(([court, caseNo]) => court && caseNo)
-      .map(([court, caseNo]) => `${BID_PLAN_STORAGE_PREFIX}${court}:${caseNo}`)));
+    ].filter(([court, caseNo]) => court && caseNo);
+    const keys = [];
+    pairs.forEach(([court, caseNo]) => {
+      // 물건번호별 입찰표 키를 우선 지우고, 물건번호 없는 구 키도 함께 정리한다.
+      keys.push(`${BID_PLAN_STORAGE_PREFIX}${court}:${caseNo}`);
+      itemNos.forEach((itemNo) => keys.push(`${BID_PLAN_STORAGE_PREFIX}${court}:${caseNo}#${itemNo}`));
+    });
+    return Array.from(new Set(keys));
   }
 
   function resetCaseRuntimeState(s) {
@@ -150,6 +169,9 @@
     if (!key) return;
     try {
       localStorage.removeItem(key);
+      const scope = window.__auctionItemScope;
+      const body = key.slice(STORAGE_PREFIX.length);
+      (scope?.legacyKeys?.(body) || []).forEach((legacyKey) => localStorage.removeItem(`${STORAGE_PREFIX}${legacyKey}`));
       currentCaseBidPlanKeys(identity).forEach((bidKey) => localStorage.removeItem(bidKey));
     } catch (_) {}
   }
@@ -198,6 +220,11 @@
         amount: clean(special?.amount),
       })) : [],
       specReview: safeSpecReview(src.specReview),
+      confirmations: {
+        officialDocs: src?.confirmations?.officialDocs === true,
+        tenants: src?.confirmations?.tenants === true,
+        specials: src?.confirmations?.specials === true,
+      },
     };
   }
 
@@ -236,15 +263,19 @@
 
   function loadSavedCase(key) {
     if (!key) return null;
-    try {
-      const raw = localStorage.getItem(key);
-      if (!raw) return null;
-      const parsed = JSON.parse(raw);
-      if (!parsed || parsed.schemaVersion !== SCHEMA_VERSION) return null;
-      return parsed;
-    } catch (_) {
-      return null;
+    const scope = window.__auctionItemScope;
+    const body = key.slice(STORAGE_PREFIX.length);
+    const legacy = (scope?.legacyKeys?.(body) || []).map((legacyKey) => `${STORAGE_PREFIX}${legacyKey}`).filter((legacyKey) => legacyKey !== key);
+    for (const candidate of [key, ...legacy]) {
+      try {
+        const raw = localStorage.getItem(candidate);
+        if (!raw) continue;
+        const parsed = JSON.parse(raw);
+        if (!parsed || parsed.schemaVersion !== SCHEMA_VERSION) continue;
+        return parsed;
+      } catch (_) {}
     }
+    return null;
   }
 
   function applyCaseState(identity) {
@@ -300,8 +331,10 @@
 
   function prepareForSearchCase() {
     const s = state();
+    // 체험용 샘플에서는 사건 초기화를 하지 않는다.
+    if (!s || s.raw?.sample) return false;
     const nextIdentity = identityFromSearchForm();
-    if (!s || !nextIdentity?.key) return false;
+    if (!nextIdentity?.key) return false;
     if (!s.__coreCaseResetActiveKey || s.__coreCaseResetActiveKey === nextIdentity.key) return false;
 
     s.__persistSwitchingCase = true;
@@ -314,9 +347,36 @@
     return true;
   }
 
+  // 문서 분석처럼 현재 화면에 새 물건(raw)을 직접 세팅한 직후 호출해,
+  // 다음 syncCurrentCase 주기가 이를 '다른 사건으로 전환'으로 보고 초기화하지 않게 한다.
+  function adoptCurrentCase() {
+    const s = state();
+    const identity = currentCaseIdentity();
+    if (!s || !identity?.key) return false;
+    syncActiveCaseSession(identity);
+    s.__coreCaseResetActiveKey = identity.key;
+    s.__persistActiveCaseKey = identity.key;
+    s.__persistRestoredKey = '';
+    s.__persistSwitchingCase = false;
+    return true;
+  }
+
   function syncCurrentCase() {
     const s = state();
     if (!s?.raw) return false;
+    // 체험용 샘플도 활성 키(active-case-key)를 현재 물건 번호 기준으로 맞춰 동기화 상태를 유지한다.
+    if (s.raw.sample) {
+      const identity = currentCaseIdentity();
+      if (identity?.key) {
+        try {
+          const previous = sessionStorage.getItem(ACTIVE_CASE_SESSION_KEY) || '';
+          if (previous && previous !== identity.key) clearTransientCaseData();
+          sessionStorage.setItem(ACTIVE_CASE_SESSION_KEY, identity.key);
+        } catch (_) {}
+        s.__coreCaseResetActiveKey = identity.key;
+      }
+      return false;
+    }
     const identity = currentCaseIdentity();
     if (!identity?.key) return false;
 
@@ -334,6 +394,10 @@
 
   function renderCaseScopeNotice() {
     const identity = currentCaseIdentity();
+    if (state()?.raw?.sample) {
+      document.getElementById('v2CaseScopeNotice')?.remove();
+      return;
+    }
     const step2 = document.getElementById('step2InputCard');
     if (!step2 || !identity?.key) return;
 
@@ -350,7 +414,7 @@
     if (notice.dataset.caseResetSignature === identity.key) return;
     notice.dataset.caseResetSignature = identity.key;
     notice.innerHTML = `
-      <p class="v2-note" style="margin:0;flex:1 1 280px">입력값은 법원·연도·사건번호 기준으로 자동 저장됩니다. 초기화하면 현재 사건의 Step 2·권리분석·입찰가만 지우고, 저장 후보·외부검증 메모·실거래가 결과는 유지합니다.</p>
+      <p class="v2-note" style="margin:0;flex:1 1 280px">입력값은 법원·연도·사건번호·물건번호 기준으로 자동 저장됩니다. 초기화하면 현재 물건의 Step 2·권리분석·입찰가만 지우고, 저장 후보·외부검증 메모·실거래가 결과는 유지합니다.</p>
       <button class="v2-danger-btn" type="button" data-action="reset-current-case">현재 사건 입력 초기화</button>
     `;
   }
@@ -373,6 +437,7 @@
 
   window.__auctionCaseScope = {
     syncCurrentCase,
+    adoptCurrentCase,
     resetCurrentCase: resetCurrentCaseState,
     prepareForSearchCase,
     currentCaseIdentity,
