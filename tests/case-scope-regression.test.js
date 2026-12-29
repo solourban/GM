@@ -52,8 +52,8 @@ requireIncludes(files.bidPlan, "const STORAGE_PREFIX = 'auction-note:v2.2:bid-pl
 requireIncludes(files.copySummary, "const BID_PLAN_STORAGE_PREFIX = 'auction-note:v2.2:bid-plan:';", scenarioReset, 'copy summary bid plan namespace');
 
 const scenarioCopy = 'case scope copy is visible to users';
-requireIncludes(files.caseReset, '법원·연도·사건번호 기준으로 자동 저장됩니다', scenarioCopy, 'case-key autosave copy');
-requireIncludes(files.persist, '다른 사건 입력값은 표시하지 않습니다', scenarioCopy, 'persist safety copy');
+requireIncludes(files.caseReset, '법원·연도·사건번호·물건번호 기준으로 자동 저장됩니다', scenarioCopy, 'case-key autosave copy');
+requireIncludes(files.persist, '다른 사건·물건 입력값은 표시하지 않습니다', scenarioCopy, 'persist safety copy');
 
 const scenarioPreserve = 'reset preserves current case reference caches and external notes';
 requireIncludes(files.caseReset, "const ANALYSIS_SESSION_KEYS = [", scenarioPreserve, 'analysis-only session cleanup scope');

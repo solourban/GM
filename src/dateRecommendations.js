@@ -357,7 +357,28 @@ function extractItems(response, requestedCourt, requestedCourtCode) {
     seen.set(key, item);
   }
 
-  return { items: [...seen.values()], rawCount: items.length, duplicateCount, rejected: rejected.slice(0, 10), courtCodeMismatches, rawCourtNames };
+  return { items: annotateDateBatchGroups([...seen.values()]), rawCount: items.length, duplicateCount, rejected: rejected.slice(0, 10), courtCodeMismatches, rawCourtNames };
+}
+
+// 매각기일 목록에서 일괄매각은 같은 사건·같은 maemulSer(평가 묶음 번호)에 mokmulSer(물건번호)만
+// 1..N으로 나뉘고 감정가·최저가가 동일하게 반복되어 내려온다(예: 2024타경1780 maemulSer=1, mokmulSer 1~6).
+function annotateDateBatchGroups(items) {
+  const groups = new Map();
+  items.forEach((item) => {
+    if (!item?.maemulSer) return;
+    const key = `${item.boCd || item.court}|${item.caseNo}|${item.maemulSer}`;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(item);
+  });
+  items.forEach((item) => {
+    const members = item?.maemulSer ? (groups.get(`${item.boCd || item.court}|${item.caseNo}|${item.maemulSer}`) || [item]) : [item];
+    const itemNos = members.map((m) => m.itemNo).filter(Boolean);
+    item.batchGroup = members.length > 1;
+    item.batchGroupCount = members.length;
+    item.batchGroupItemNos = itemNos;
+    item.batchGroupLabel = item.batchGroup ? `일괄매각 묶음 ${members.length}개(물건 ${itemNos[0] || '-'}~${itemNos[itemNos.length - 1] || '-'})` : '';
+  });
+  return items;
 }
 
 function usageCodes(usage) {
@@ -392,7 +413,7 @@ function matchesUsage(item, usage) {
   return true;
 }
 
-function applyFilters(items, options) {
+function applyFiltersWithMeta(items, options) {
   const parsedRate = Number(options.maxBidRate);
   const maxRate = Number.isFinite(parsedRate) && parsedRate > 0 ? parsedRate : 1;
   const parsedLimit = Number(options.limit);
@@ -412,7 +433,17 @@ function applyFilters(items, options) {
     limited.push(item);
     if (limited.length >= limit) break;
   }
-  return limited;
+  return {
+    items: limited,
+    matchedCount: sorted.length,
+    extractedCount: items.length,
+    limit,
+    maxItemsPerCase: MAX_ITEMS_PER_CASE,
+  };
+}
+
+function applyFilters(items, options) {
+  return applyFiltersWithMeta(items, options).items;
 }
 
 function hasReachableEmptyDateResult(debug) {
@@ -500,8 +531,23 @@ async function findAuctionsByDate(options = {}) {
         debug.attempts.push(attempt);
 
         if (extracted.items.length) {
-          const filtered = applyFilters(extracted.items, options);
-          return { ok: true, verified: true, court: courtName, start: formatYmd(startYmd), end: formatYmd(endYmd), count: filtered.length, items: filtered, fetchedAt: new Date().toISOString(), source: SOURCE, maxItemsPerCase: MAX_ITEMS_PER_CASE, debug };
+          const filtered = applyFiltersWithMeta(extracted.items, options);
+          return {
+            ok: true,
+            verified: true,
+            court: courtName,
+            start: formatYmd(startYmd),
+            end: formatYmd(endYmd),
+            count: filtered.items.length,
+            matchedCount: filtered.matchedCount,
+            extractedCount: filtered.extractedCount,
+            limit: filtered.limit,
+            items: filtered.items,
+            fetchedAt: new Date().toISOString(),
+            source: SOURCE,
+            maxItemsPerCase: MAX_ITEMS_PER_CASE,
+            debug,
+          };
         }
       } catch (e) {
         attempt.error = e.message || String(e);
@@ -545,5 +591,5 @@ async function findAuctionsByDate(options = {}) {
 module.exports = {
   findAuctionsByDate,
   MAX_ITEMS_PER_CASE,
-  __test: { buildPayload, extractItems, canonicalDateItemKey, hasReachableEmptyDateResult, applyFilters, objectToItem },
+  __test: { buildPayload, extractItems, annotateDateBatchGroups, canonicalDateItemKey, hasReachableEmptyDateResult, applyFilters, applyFiltersWithMeta, objectToItem },
 };

@@ -149,6 +149,13 @@
     return clean(value).replace(/[^0-9]/g, '');
   }
 
+  // 가상 샘플은 실제 추천·지역 통계·저장 후보에서 항상 배제한다.
+  function isSampleEntry(entry) {
+    if (!entry || typeof entry !== 'object') return false;
+    if (entry.sample === true || entry.report?.sample === true) return true;
+    return Boolean(window.__auctionItemScope?.isSample?.({ caseNo: entry.caseNo, court: entry.court }));
+  }
+
   // 같은 사건이어도 물건번호가 다르면 다른 물건이다. 둘 다 물건번호가 있을 때만 일치 여부를 본다.
   function sameCaseIdentity(a, b) {
     if (!sameCaseBase(a, b)) return false;
@@ -220,6 +227,14 @@
     const specialRights = rights.filter((r) => /유치권|법정지상권|분묘기지권/.test(clean(r?.type)));
     const hasMalso = Boolean(report.malso);
     const zeroDepositTenants = tenants.filter((t) => !Number(t?.deposit || 0));
+    // 공식 서류·임차인·특수권리 확인이 명시적으로 완료됐을 때만 '권리클린'을 허용한다.
+    const confirmation = report.confirmation && typeof report.confirmation === 'object' ? report.confirmation : null;
+    const confirmed = confirmation?.confirmed === true;
+    const unconfirmed = confirmed
+      ? []
+      : (Array.isArray(confirmation?.unconfirmed) && confirmation.unconfirmed.length
+        ? confirmation.unconfirmed.map(clean).filter(Boolean)
+        : ['공식 서류(등기부·매각물건명세서·현황조사서)', '임차인', '특수권리']);
 
     const isClean = level === 'ok'
       && hasMalso
@@ -230,7 +245,7 @@
       && unknownTenants.length === 0
       && specialRights.length === 0
       && zeroDepositTenants.length === 0;
-    if (isClean) {
+    if (isClean && confirmed) {
       return {
         status: 'clean',
         clean: true,
@@ -238,8 +253,18 @@
         reason: '선순위 인수 위험 없음 · 말소기준 이후 권리만 소멸',
       };
     }
+    if (isClean && !confirmed) {
+      return {
+        status: 'pending',
+        clean: false,
+        label: '판단 보류 (미확인 항목 있음)',
+        shortLabel: '판단 보류',
+        reason: `미확인 항목 있음: ${unconfirmed.join(' · ')} — 확인 완료 후 다시 판단합니다.`,
+      };
+    }
 
     const parts = [];
+    if (!confirmed) parts.push(`미확인 항목 있음: ${unconfirmed.join(' · ')}`);
     if (!hasMalso) parts.push('말소기준권리 확인 필요');
     if (specialRights.length) parts.push(`특수권리 ${specialRights.map((r) => clean(r.type)).filter(Boolean).join('·')} 인수 검토`);
     if (daehangTenants.length) parts.push(`대항력 임차인 ${daehangTenants.length}명 · 보증금 인수 가능`);
@@ -294,6 +319,7 @@
       minBidText: clean(partial.minBidText),
       appraisalText: clean(partial.appraisalText),
       basic: partial.basic && typeof partial.basic === 'object' ? { ...partial.basic } : {},
+      sample: Boolean(partial.sample === true || report?.sample === true),
       report,
       sources,
       savedAt: clean(partial.savedAt),
@@ -340,6 +366,7 @@
     const list = [];
     const add = (partial) => {
       if (!partial) return;
+      if (isSampleEntry(partial)) return;
       const caseNo = clean(partial.caseNo);
       if (!caseNo) return;
       const entry = makeEntry(partial);
@@ -531,19 +558,32 @@
     const target = parseWon(plan.targetSalePrice);
     const expected = parseWon(plan.expectedSalePrice);
     const trade = tradeFor(entry);
+    // 최저가 미만 입찰가는 입찰 불가 — 수익률·추천에서 제외한다.
+    if (savedPlannedBid && minBid && savedPlannedBid < minBid) {
+      return roiUnavailable({
+        plannedBid: Math.round(savedPlannedBid),
+        appraisal,
+        plannedBidSource: '입찰 예정가',
+        bidInvalid: true,
+        minBid: Math.round(minBid),
+        basisLabel: `입찰 불가 · 최저가 ${formatKoreanMoney(minBid)} 미만`,
+        inheritanceAssumed: !entry.report,
+      });
+    }
 
     let salePrice = 0;
     let basis = 'none';
     let basisLabel = '시세 입력 필요';
     let tradeLabel = '';
-    if (target > 0) {
-      salePrice = target;
-      basis = 'target';
-      basisLabel = '목표 매도가 기준';
-    } else if (expected > 0) {
+    // 추천에는 실제 예상 매도가를 먼저 적용한다(목표 매도가는 최대 응찰가 역산 목적).
+    if (expected > 0) {
       salePrice = expected;
       basis = 'expected';
       basisLabel = '예상 매도가 기준';
+    } else if (target > 0) {
+      salePrice = target;
+      basis = 'target';
+      basisLabel = '목표 매도가 기준';
     } else if (trade?.avgWon > 0) {
       salePrice = trade.avgWon;
       basis = 'trade';
@@ -566,6 +606,17 @@
       expectedSalePrice: String(Math.round(salePrice)),
     };
     const snapshot = bid.computeCoreSnapshot(calcPlan, report);
+    if (snapshot.belowMinBid) {
+      return roiUnavailable({
+        plannedBid: Math.round(plannedBid),
+        appraisal,
+        plannedBidSource: savedPlannedBid ? '입찰 예정가' : '최저매각가',
+        bidInvalid: true,
+        minBid: Math.round(minBid || 0),
+        basisLabel: `입찰 불가 · 최저가 ${formatKoreanMoney(minBid)} 미만`,
+        inheritanceAssumed: !entry.report,
+      });
+    }
     const requiredCash = Math.max(0, Number(snapshot.requiredCash || 0));
     const roi = Number(snapshot.roi || 0);
     if (!(requiredCash > 0) || !Number.isFinite(roi)) {
@@ -581,6 +632,8 @@
       basisLabel,
       referenceOnly: basis === 'appraisal',
       tradeLabel,
+      targetSalePrice: Math.round(target || 0),
+      salePurpose: basis === 'expected' ? '현재 입찰가 수익성' : '참고',
       plannedBid: Math.round(plannedBid),
       plannedBidSource: savedPlannedBid ? '입찰 예정가' : '최저매각가',
       inheritanceAssumed: !entry.report,
@@ -653,7 +706,7 @@
   }
 
   function filterPicks(entries, f = {}, limit = MAX_PICKS) {
-    const list = Array.isArray(entries) ? entries.filter(Boolean) : [];
+    const list = Array.isArray(entries) ? entries.filter((entry) => Boolean(entry) && !isSampleEntry(entry)) : [];
     const cleanOnly = Boolean(f.cleanOnly);
     const minRoi = Number(f.minRoi) || 0;
     const region = clean(f.region) && f.region !== 'all' ? clean(f.region) : '';
@@ -661,6 +714,9 @@
     const filtered = list.filter((entry) => {
       const cleanInfo = entry.cleanInfo || classifyEntry(entry);
       if (cleanOnly && cleanInfo.status !== 'clean') return false;
+      // 입찰 예정가가 최저가 미만인 후보는 추천에서 제외한다.
+      const roiInfo = entry.roiInfo || null;
+      if (roiInfo?.bidInvalid) return false;
       if (region && regionOf(entry) !== region) return false;
       if (type && propertyTypeKeyOf(entry) !== type) return false;
       if (minRoi > 0) {
@@ -755,8 +811,8 @@
   }
 
   function cleanBadgeHtml(info) {
-    const status = info && ['clean', 'review'].includes(info.status) ? info.status : 'unknown';
-    const label = info?.label || (status === 'clean' ? '권리클린' : status === 'review' ? '주의/인수검토' : '분석 전');
+    const status = info && ['clean', 'review', 'pending'].includes(info.status) ? info.status : 'unknown';
+    const label = info?.label || (status === 'clean' ? '권리클린' : status === 'review' ? '주의/인수검토' : status === 'pending' ? '판단 보류 (미확인 항목 있음)' : '분석 전');
     return `<span class="v2-clean-badge ${esc(status)}" title="${esc(info?.reason || '')}">${esc(label)}</span>`;
   }
 
@@ -772,6 +828,8 @@
   function roiAssumptionText(roi) {
     if (!roi || !roi.available) return '';
     const parts = [`${roi.plannedBidSource || '최저매각가'} ${formatKoreanMoney(roi.plannedBid)} 낙찰 가정`];
+    if (roi.basis === 'expected') parts.push('예상 매도가 기준(현재 입찰가 수익성)');
+    if (roi.basis === 'expected' && roi.targetSalePrice > 0 && roi.targetSalePrice !== roi.salePrice) parts.push(`목표 매도가 ${formatKoreanMoney(roi.targetSalePrice)}는 최대 응찰가 역산용`);
     if (roi.loanAmount > 0) parts.push('기본 대출 한도 반영');
     if (roi.inheritanceAssumed) parts.push('인수금 0원 가정(권리분석 전)');
     return parts.join(' · ');

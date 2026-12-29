@@ -93,6 +93,7 @@ assert(finalCopy.includes('건물분 부가가치세(추정)'), 'final copy summ
 assert(finalCopy.includes('세후수익: ${signedWon(snapshot.afterTaxProfit)}'), 'final copy summary should show latest after-tax profit');
 assert(finalCopy.includes('function summarySignature(summary) {\n    let hash = 5381;'), 'final copy signature must hash full summary');
 assert(finalCopy.includes('if (document.activeElement?.id === TEXTAREA_ID) return;'), 'final copy should not steal textarea focus');
-assert(finalJudgment.includes("inheritedTotalText: inheritedTotal > 0 ? money(inheritedTotal) : '0원'"), 'final judgment should show 0원 for zero inherited amount');
+assert(finalJudgment.includes('inheritedTotalText: confirmed') && finalJudgment.includes("'미확인'"), 'final judgment should show 0원 only after confirmation, and 미확인 while unconfirmed');
+assert(finalJudgment.includes(": '0원'"), 'confirmed zero inherited amount should still show 0원');
 
 console.log('UI rerender/bulk/pick/summary/server-resilience regression guard passed.');

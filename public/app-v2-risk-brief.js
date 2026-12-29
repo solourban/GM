@@ -32,10 +32,15 @@
     return n ? `${n.toLocaleString('ko-KR')}원` : '0원';
   }
 
-  function riskLabel(level) {
+  function riskLabel(level, report = null) {
+    if (report && report.confirmation?.confirmed !== true) return '판단 보류 (미확인 항목 있음)';
     if (level === 'danger') return '높음';
     if (level === 'warn') return '주의';
     return '낮음';
+  }
+
+  function isConfirmed(report) {
+    return report?.confirmation?.confirmed === true;
   }
 
   function unique(items) {
@@ -48,6 +53,11 @@
     const rights = Array.isArray(report?.rights) ? report.rights : [];
     const flags = Array.isArray(report?.risk?.flags) ? report.risk.flags : [];
     const inheritedTotal = numberValue(report?.inherited?.total);
+
+    if (!isConfirmed(report)) {
+      const unconfirmed = Array.isArray(report?.confirmation?.unconfirmed) ? report.confirmation.unconfirmed : [];
+      reasons.unshift(`미확인 항목이 있어 판단을 보류합니다: ${unconfirmed.join(' · ') || '확인 정보 없음'}`);
+    }
 
     if (!report?.malso) {
       reasons.push('말소기준권리가 확정되지 않아 권리 소멸·인수 판단이 불안정합니다.');
@@ -87,7 +97,9 @@
     }
 
     if (!reasons.length) {
-      reasons.push('현재 입력값 기준 큰 인수 위험은 낮게 보이나, 원본 서류 확인은 필요합니다.');
+      reasons.push(isConfirmed(report)
+        ? '확인 완료된 입력값 기준 큰 인수 위험은 낮게 보이나, 원본 서류 확인은 필요합니다.'
+        : '미확인 항목이 있어 위험도·권리클린·인수금액을 확정하지 않았습니다.');
     }
 
     return unique(reasons).slice(0, 6);
@@ -95,6 +107,7 @@
 
   function actionLevel(report) {
     const level = report?.risk?.level || 'ok';
+    if (report?.confirmation?.confirmed !== true) return '판단 보류 (미확인 항목 있음) — 공식 서류·임차인·특수권리 확인 후 재분석';
     if (level === 'danger') return '입찰 보류 또는 원본 서류 재검토 우선';
     if (level === 'warn') return '확인 필요 항목 보완 후 재판단';
     return '원본 서류 최종 확인 후 가격 검토 가능';
@@ -105,6 +118,7 @@
     const minBid = numberValue(report?.basic?.['최저매각가격'] || report?.basic?.['최저가']);
     return [
       report?.risk?.level || 'ok',
+      Boolean(report?.confirmation?.confirmed),
       actionLevel(report),
       inheritedTotal,
       minBid,
@@ -114,18 +128,21 @@
 
   function renderRiskBriefHtml(report, reasons) {
     const level = report?.risk?.level || 'ok';
+    const confirmed = isConfirmed(report);
     const inheritedTotal = numberValue(report?.inherited?.total);
     const minBid = numberValue(report?.basic?.['최저매각가격'] || report?.basic?.['최저가']);
     const practicalBurden = minBid + inheritedTotal;
+    const inheritedText = confirmed ? money(inheritedTotal) : (inheritedTotal > 0 ? `${money(inheritedTotal)} (입력 기준)` : '미확인');
+    const burdenText = confirmed ? money(practicalBurden) : (inheritedTotal > 0 ? money(practicalBurden) : '미확인');
     return `
       <span class="v2-badge">판단 근거</span>
       <h3>위험 판단 근거</h3>
       <p class="v2-note">권리분석 결과에서 입찰 전 확인해야 할 리스크만 추렸습니다.</p>
       <div class="v2-grid compact">
-        <div class="v2-info-box"><span>권리 위험도</span><strong>${esc(riskLabel(level))}</strong></div>
-        <div class="v2-info-box"><span>인수 추정금액</span><strong>${esc(money(inheritedTotal))}</strong></div>
-        <div class="v2-info-box"><span>최저가 기준 실질부담</span><strong>${esc(money(practicalBurden))}</strong></div>
-        <div class="v2-info-box"><span>현재 권장 조치</span><strong>${esc(actionLevel(report))}</strong></div>
+        <div class="v2-info-box"><span>권리 위험도</span><strong>${esc(riskLabel(level, report))}</strong></div>
+        <div class="v2-info-box"><span>인수 추정금액</span><strong>${esc(inheritedText)}</strong></div>
+        <div class="v2-info-box"><span>최저가 기준 실질부담</span><strong>${esc(burdenText)}</strong></div>
+        <div class="v2-info-box"><span>현재 권장 조치</span><strong>${esc(confirmed ? actionLevel(report) : '미확인 항목 확인 후 재분석')}</strong></div>
       </div>
       <ul class="v2-list">
         ${reasons.map((reason) => `<li>${esc(reason)}</li>`).join('')}

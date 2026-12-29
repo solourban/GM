@@ -20,6 +20,7 @@
       tenants: [{ name: '', moveIn: '', fixed: '', deposit: '' }],
       specials: [],
       specReview: { occupants: [], specialRights: [], takeoverNotes: [] },
+      confirmations: { officialDocs: false, tenants: false, specials: false },
     };
   }
 
@@ -60,8 +61,9 @@
     const itemNo = clean(s.raw?.selectedItemNo || basic['물건번호'] || s.report?.itemNo || '').replace(/[^0-9]/g, '');
 
     if (!court || !caseNo) return null;
-    const itemSuffix = itemNo ? `#${itemNo}` : '';
-    return { court, year, caseNo, itemNo, key: `${STORAGE_PREFIX}${court}:${year || 'no-year'}:${caseNo}${itemSuffix}` };
+    const scope = window.__auctionItemScope;
+    const canonical = scope?.fromSource?.({ court, caseNo, itemNo })?.key || `${court}:${caseNo}${itemNo ? `#${itemNo}` : ''}`;
+    return { court, year, caseNo, itemNo, key: `${STORAGE_PREFIX}${canonical}` };
   }
 
   function caseKeyFromState() {
@@ -127,6 +129,11 @@
         amount: clean(special?.amount),
       })) : [],
       specReview: safeSpecReview(src?.specReview),
+      confirmations: {
+        officialDocs: src?.confirmations?.officialDocs === true,
+        tenants: src?.confirmations?.tenants === true,
+        specials: src?.confirmations?.specials === true,
+      },
     };
   }
 
@@ -136,28 +143,41 @@
     const tenantHas = safe.tenants.some((tenant) => [tenant.name, tenant.moveIn, tenant.fixed, tenant.deposit].some(clean));
     const specialHas = safe.specials.some((special) => [special.holder, special.date, special.amount].some(clean));
     const specReviewHas = safe.specReview.occupants.length || safe.specReview.specialRights.length || safe.specReview.takeoverNotes.length;
-    return malsoHas || tenantHas || specialHas || specReviewHas;
+    const confirmHas = safe.confirmations.officialDocs || safe.confirmations.tenants || safe.confirmations.specials;
+    return malsoHas || tenantHas || specialHas || specReviewHas || confirmHas;
+  }
+
+  function legacyCaseKeys(key) {
+    const scope = window.__auctionItemScope;
+    if (!key || !scope?.legacyKeys) return [];
+    const body = key.slice(STORAGE_PREFIX.length);
+    return scope.legacyKeys(body).map((legacy) => `${STORAGE_PREFIX}${legacy}`).filter((legacyKey) => legacyKey !== key);
   }
 
   function loadCaseState(key) {
     if (!key) return null;
-    try {
-      const raw = localStorage.getItem(key);
-      if (!raw) return null;
-      const parsed = JSON.parse(raw);
-      if (!parsed || typeof parsed !== 'object') return null;
-      if (parsed.schemaVersion !== SCHEMA_VERSION) return null;
-      return parsed;
-    } catch (_) {
-      try { localStorage.removeItem(key); } catch (__) {}
-      return null;
+    const candidates = [key, ...legacyCaseKeys(key)];
+    for (const candidate of candidates) {
+      try {
+        const raw = localStorage.getItem(candidate);
+        if (!raw) continue;
+        const parsed = JSON.parse(raw);
+        if (!parsed || typeof parsed !== 'object') continue;
+        if (parsed.schemaVersion !== SCHEMA_VERSION) continue;
+        return parsed;
+      } catch (_) {
+        try { localStorage.removeItem(candidate); } catch (__) {}
+      }
     }
+    return null;
   }
 
   function saveCaseState() {
     const s = state();
     const identity = caseIdentityFromState();
     if (!s || !identity?.key) return;
+    // 체험용 샘플은 실제 사건 저장 영역을 건드리지 않는다.
+    if (s.raw?.sample) return;
     if (s.__persistSwitchingCase) return;
     if (s.__persistActiveCaseKey && s.__persistActiveCaseKey !== identity.key) return;
 
@@ -179,6 +199,7 @@
 
     try {
       localStorage.setItem(identity.key, JSON.stringify(payload));
+      legacyCaseKeys(identity.key).forEach((legacyKey) => { try { localStorage.removeItem(legacyKey); } catch (_) {} });
       s.__persistLastSavedKey = identity.key;
       s.__persistLastSavedContent = contentKey;
     } catch (_) {
@@ -279,11 +300,11 @@
     }
 
     const saved = loadCaseState(key);
-    let nextText = '입력값은 법원·연도·사건번호 기준으로 자동 저장됩니다. 다른 사건 입력값은 표시하지 않습니다.';
+    let nextText = '입력값은 법원·연도·사건번호·물건번호 기준으로 자동 저장됩니다. 다른 사건·물건 입력값은 표시하지 않습니다.';
     if (saved?.savedAt) {
       const date = new Date(saved.savedAt);
       const label = Number.isNaN(date.getTime()) ? '이전 입력값 저장됨' : `${date.toLocaleString('ko-KR')} 저장됨`;
-      nextText = `입력값은 법원·연도·사건번호 기준으로 자동 저장됩니다. 다른 사건 입력값은 표시하지 않습니다. 최근 저장: ${label}`;
+      nextText = `입력값은 법원·연도·사건번호·물건번호 기준으로 자동 저장됩니다. 다른 사건·물건 입력값은 표시하지 않습니다. 최근 저장: ${label}`;
     }
     if (status.textContent !== nextText) status.textContent = nextText;
   }
@@ -319,6 +340,8 @@
 
   function run() {
     removeResetButtonIfExists();
+    // 체험용 샘플에서는 사건 전환·복원을 실행하지 않는다(샘플 1~3 전환을 로컬에서 즉시 처리).
+    if (state()?.raw?.sample) return;
     if (handleCaseSwitch()) return;
     restoreCaseState();
     injectStatus();
@@ -330,7 +353,7 @@
   }, true);
 
   document.addEventListener('change', (event) => {
-    if (!event.target.closest('[data-manual-path]')) return;
+    if (!event.target.closest('[data-manual-path]') && !event.target.closest('[data-confirm-key]')) return;
     setTimeout(saveCaseState, 0);
   }, true);
 

@@ -21,7 +21,7 @@ assert(manualChangeTail.includes('syncAnalyzeButtonState()'), 'change 핸들러�
 
 // 3) 분석 결과 카드는 리스크 단계에 속하므로 분석 후 해당 단계로 이동해야 보인다.
 assert(core.includes("window.__auctionWorkflowShell.moveTo('risk')"), '분석 완료 후 리스크 단계로 이동해야 결과가 숨겨지지 않는다.');
-assert(core.includes("if (state.report || state.analyzeError)"), '성공·실패 모두 결과 카드가 보이는 단계로 이동한다.');
+assert(core.includes('options.keepStep !== true && (state.report || state.analyzeError)'), '성공·실패 모두 결과 카드가 보이는 단계로 이동한다(확인 체크 재분석은 입력 단계 유지).');
 
 // 4) 문서 분석은 PDF·텍스트 오류 시 텍스트 입력으로 포커스를 옮긴다.
 assert(docAnalyze.includes("data.fallback?.mode === 'text'"), 'PDF 오류 폴백 안내가 유지되어야 한다.');

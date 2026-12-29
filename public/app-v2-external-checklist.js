@@ -20,9 +20,20 @@
   function report() { return state()?.report || null; }
 
   function caseKey(currentReport = report()) {
+    const scope = window.__auctionItemScope;
+    const fromScope = scope?.fromReport?.(currentReport)?.key;
+    if (fromScope) return fromScope;
     const court = clean(currentReport?.court || currentReport?.raw?.court || '');
     const caseNo = clean(currentReport?.case || currentReport?.caseNo || '');
-    return [court, caseNo].filter(Boolean).join(':') || 'unknown';
+    const itemNo = clean(
+      currentReport?.itemNo
+      || currentReport?.raw?.selectedItemNo
+      || currentReport?.basic?.['물건번호']
+      || currentReport?.raw?.basic?.['물건번호']
+      || ''
+    ).replace(/[^0-9]/g, '');
+    const base = [court, caseNo].filter(Boolean).join(':') || 'unknown';
+    return itemNo ? `${base}#${itemNo}` : base;
   }
 
   function storageKey(currentReport = report()) { return `${STORAGE_PREFIX}${caseKey(currentReport)}`; }

@@ -54,6 +54,9 @@
     try {
       const cached = JSON.parse(sessionStorage.getItem(TRADE_STORAGE_KEY) || 'null');
       if (!cached) return null;
+      const currentKey = stateCaseIdentity().caseKey;
+      const cachedKey = window.__auctionItemScope?.canonicalKey?.(cached.location?.caseKey) || clean(cached.location?.caseKey);
+      if (!cachedKey || !currentKey || cachedKey !== currentKey) return null;
       if (cached.location?.caseKey && location?.caseKey && cached.location.caseKey !== location.caseKey) return null;
       if (clean(cached.lawdCd) !== lawdCdFromLocation(location)) return null;
       return {
@@ -408,7 +411,8 @@
     const caseNo = clean(report.case || report.caseNo || raw.caseNo || basic['사건번호'] || '');
     const itemNo = clean(report.itemNo || raw.selectedItemNo || basic['물건번호'] || '').replace(/[^0-9]/g, '');
     const base = [court, caseNo].filter(Boolean).join(':') || 'unknown';
-    return { court, caseNo, itemNo, caseKey: itemNo ? `${base}#${itemNo}` : base };
+    const canonical = window.__auctionItemScope?.fromSource?.({ court, caseNo, itemNo })?.key || '';
+    return { court, caseNo, itemNo, caseKey: canonical || (itemNo ? `${base}#${itemNo}` : base) };
   }
 
   function loadBidPlanValues() {

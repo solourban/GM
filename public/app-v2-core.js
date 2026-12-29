@@ -34,6 +34,7 @@
       tenants: [{ name: '', moveIn: '', fixed: '', deposit: '' }],
       specials: [],
       specReview: { occupants: [], specialRights: [], takeoverNotes: [] },
+      confirmations: { officialDocs: false, tenants: false, specials: false },
     },
   };
 
@@ -203,6 +204,15 @@
       .v2-step2-required { background:#fff8e6; border-color:#fedf89; }
       .v2-step2-optional { background:#fff; }
       .v2-step2-actions { align-items:center; justify-content:space-between; border-top:1px solid var(--line); padding-top:14px; }
+      .v2-step2-confirm { border-color:#fedf89; background:#fffbf2; }
+      .v2-confirm-grid { display:grid; gap:8px; }
+      .v2-confirm-item { display:grid; grid-template-columns:22px minmax(0,1fr) auto; gap:10px; align-items:start; border:1px solid var(--line); border-radius:12px; background:#fff; padding:12px; cursor:pointer; }
+      .v2-confirm-item.is-checked { border-color:rgba(11,61,46,.35); background:#f6fbf8; }
+      .v2-confirm-item input[type="checkbox"] { width:18px; height:18px; margin:2px 0 0; accent-color:var(--accent); }
+      .v2-confirm-item strong { display:block; font-size:14px; line-height:1.4; }
+      .v2-confirm-item small { display:block; margin-top:3px; color:var(--ink-3); font-size:12px; line-height:1.45; overflow-wrap:anywhere; }
+      .v2-confirm-item .v2-pill { white-space:nowrap; }
+      @media (max-width:720px){ .v2-confirm-item{grid-template-columns:22px minmax(0,1fr);} .v2-confirm-item .v2-pill{grid-column:2;width:max-content;} }
       .v2-input-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:10px; }
       .v2-input-grid .v2-field input, .v2-input-grid .v2-field select { padding:11px 12px; font-size:14px; }
       .v2-repeat-card { border:1px solid var(--line); border-radius:14px; padding:12px; background:var(--bg); margin-top:10px; }
@@ -492,13 +502,24 @@
   }
 
   async function fetchCase(options = {}) {
+    const explicitItemNo = options && options.itemNo !== undefined ? clean(options.itemNo) : '';
+    // 체험용 샘플 사건(천안지원 2026타경90001)은 대법원 조회 없이 샘플 모듈에서 물건번호별로 다시 연다.
+    const formCourt = clean($('jiwonNmV2')?.value);
+    const formYear = clean($('saYearV2')?.value);
+    const formSerial = clean($('saSerV2')?.value);
+    const sampleFormMatch = formCourt === '천안지원' && formYear === '2026' && formSerial === '90001';
+    const sampleLoadedWithEmptyForm = state.raw?.sample === true && !formSerial;
+    if ((sampleFormMatch || sampleLoadedWithEmptyForm) && window.__auctionSample?.load) {
+      state.pendingItemNo = '';
+      window.__auctionSample.load(explicitItemNo || clean(state.selectedItemNo) || '1');
+      return;
+    }
     const error = validateSearch();
     if (error) {
       setFormMessage(error, 'error');
       $('saSerV2')?.focus();
       return;
     }
-    const explicitItemNo = options && options.itemNo !== undefined ? clean(options.itemNo) : '';
     const itemNo = explicitItemNo || clean(state.pendingItemNo);
     state.pendingItemNo = '';
     const requestId = ++state.requestId;
@@ -557,6 +578,7 @@
   }
 
   function renderResults(options = {}) {
+    if (state.manual) normalizeManual();
     const root = $('resultsSection');
     if (!root) return;
     if (state.status === 'idle') { root.innerHTML = ''; return; }
@@ -752,8 +774,37 @@
       item.minPrice ? `최저 ${Number(item.minPrice).toLocaleString('ko-KR')}원` : '최저가 미확인',
       `유찰 ${Number(item.failCount || 0)}회`,
     ];
+    if (item.batchSale) parts.push(`일괄매각 ${Number(item.groupItemCount || 0)}개 묶음(물건 ${batchGroupRange(item)} · 묶음 전체 기준)`);
     if (!item.saleScheduled) parts.push('매각기일 없음');
     return parts.join(' · ');
+  }
+
+  function batchGroupRange(item) {
+    const nos = Array.isArray(item?.groupItemNos) ? item.groupItemNos.map((v) => clean(v)).filter(Boolean) : [];
+    if (!nos.length) return clean(item?.itemNo) || '-';
+    return nos.length > 1 ? `${nos[0]}~${nos[nos.length - 1]}` : nos[0];
+  }
+
+  function batchSaleSummary(raw) {
+    const items = Array.isArray(raw?.items) ? raw.items : [];
+    const selected = items.find((item) => String(item.itemNo) === String(raw?.selectedItemNo || state.selectedItemNo));
+    if (selected?.batchSale) {
+      const remark = clean(selected.remark);
+      return `일괄매각 묶음 · 물건 ${batchGroupRange(selected)} (${Number(selected.groupItemCount || 0)}개) · 감정가·최저가는 묶음 전체 기준${remark ? ` · ${remark}` : ''}`;
+    }
+    const groups = items.filter((item) => item?.batchSale);
+    if (groups.length) {
+      const seen = new Set();
+      const summaries = [];
+      groups.forEach((item) => {
+        const key = clean(item.gdsGroupSeq) || batchGroupRange(item);
+        if (seen.has(key)) return;
+        seen.add(key);
+        summaries.push(`물건 ${batchGroupRange(item)} (${Number(item.groupItemCount || 0)}개)`);
+      });
+      return `일괄매각 묶음 있음 — ${summaries.join(', ')} · 물건별 감정가·최저가가 아니라 묶음 전체 기준 금액입니다.`;
+    }
+    return '';
   }
 
   function renderItemPicker(raw) {
@@ -765,7 +816,8 @@
       <section class="v2-result-card" id="v2ItemPickerCard" data-item-picker>
         <span class="v2-badge">물건번호 선택</span>
         <h3>${esc(raw.caseNo || '')} · 물건 ${items.length}개</h3>
-        <p class="v2-note">한 사건에 물건이 여러 개면 물건번호마다 감정가·최저가·유찰횟수가 달랐 수 있습니다. 하나를 골라야 권리분석과 수익률 계산을 이어갈 수 있습니다.</p>
+        <p class="v2-note">한 사건에 물건이 여러 개면 물건번호마다 감정가·최저가·유찰횟수가 다를 수 있습니다. 하나를 골라야 권리분석과 수익률 계산을 이어갈 수 있습니다.</p>
+        ${batchSaleSummary(raw) ? `<p class="v2-note" data-batch-sale-note>${esc(batchSaleSummary(raw))}</p>` : ''}
         <div class="v2-form" style="grid-template-columns:minmax(220px,1.7fr) auto;">
           <label class="v2-field"><span>물건번호</span><select id="v2ItemNoSelect">
             ${items.map((item) => `<option value="${esc(item.itemNo)}" ${String(item.itemNo) === String(selected) ? 'selected' : ''}>${esc(itemOptionLabel(item))}</option>`).join('')}
@@ -853,6 +905,7 @@
           ${caseMetric('매각기일', saleDate)}
           ${caseMetric('입찰보증금률', basic['입찰보증금률'])}
         </div>
+        ${batchSaleSummary(raw) ? `<div class="v2-grid v2-case-detail-grid" style="padding-top:0;">${info('일괄매각', batchSaleSummary(raw), 'wide')}</div>` : ''}
         <div class="v2-grid v2-case-detail-grid">
           ${info('사건번호', caseNo)}
           ${info('물건번호', itemNo ? `${itemNo}${itemCount > 1 ? ` / 전체 ${itemCount}개` : ''}` : '-')}
@@ -979,6 +1032,36 @@
     return `<label class="v2-field" style="grid-column:1 / -1;"><span>지역 구분 (소액임차인 최우선변제 기준)</span><select id="v2RegionSelect" data-region-select>${REGION_OPTIONS.map(([value, label]) => `<option value="${esc(value)}" ${value === current ? 'selected' : ''}>${esc(label)}</option>`).join('')}</select></label>`;
   }
 
+  const CONFIRMATION_FIELDS = [
+    { key: 'officialDocs', title: '공식 서류 확인 완료', note: '등기부등본·매각물건명세서·현황조사서 원문을 확인했습니다.' },
+    { key: 'tenants', title: '임차인 확인 완료', note: '임차인 유무를 확인했습니다. 임차인이 없으면 “없음”으로 체크하세요.' },
+    { key: 'specials', title: '특수권리 확인 완료', note: '유치권·법정지상권 등 특수권리 유무를 확인했습니다. 없으면 “없음”으로 체크하세요.' },
+  ];
+
+  function confirmationState() {
+    const c = state.manual.confirmations || {};
+    return { officialDocs: c.officialDocs === true, tenants: c.tenants === true, specials: c.specials === true };
+  }
+
+  function renderConfirmationItem(field) {
+    const checked = confirmationState()[field.key] === true;
+    return `<label class="v2-confirm-item ${checked ? 'is-checked' : ''}" data-confirm-item="${esc(field.key)}">
+      <input type="checkbox" data-confirm-key="${esc(field.key)}" ${checked ? 'checked' : ''}>
+      <span><strong>${esc(field.title)}</strong><small>${esc(field.note)}</small></span>
+      <span class="v2-pill ${checked ? 'no' : 'unknown'}">${checked ? '확인 완료' : '미확인'}</span>
+    </label>`;
+  }
+
+  function renderConfirmationSection() {
+    const c = confirmationState();
+    const allConfirmed = c.officialDocs && c.tenants && c.specials;
+    return `<div class="v2-step-section v2-step2-confirm" id="v2ConfirmationSection">
+      ${renderStepSectionHead('4. 확인 완료 체크', '공식 서류·임차인·특수권리를 모두 확인해야 위험도·권리클린·인수금액을 확정으로 표시합니다. 하나라도 미확인이면 “판단 보류 (미확인 항목 있음)”로 남습니다.', allConfirmed)}
+      <div class="v2-confirm-grid">${CONFIRMATION_FIELDS.map(renderConfirmationItem).join('')}</div>
+      ${allConfirmed ? '' : `<p class="v2-note" style="color:#9a6700;">미확인 항목이 있어도 분석은 가능하지만, 결과는 확정이 아닌 <b>판단 보류</b>로 표시됩니다.</p>`}
+    </div>`;
+  }
+
   function renderStep2() {
     const malsoReady = hasValue(state.manual.malso, ['date','holder','amount']);
     const tenantCount = filledRows(state.manual.tenants, ['name','moveIn','fixed','deposit']);
@@ -1006,11 +1089,21 @@
         ${renderStepSectionHead('3. 특수권리', '유치권·법정지상권처럼 별도 확인이 필요한 권리가 있으면 추가하세요.', specialCount > 0, '<button class="v2-small-btn" data-action="add-special">특수권리 추가</button>')}
         ${state.manual.specials.length ? state.manual.specials.map(renderSpecial).join('') : '<p class="v2-note">특수권리 문구가 없으면 비워둬도 됩니다.</p>'}
       </div>
+      ${renderConfirmationSection()}
       <div class="v2-cta-row v2-step2-actions">
         <button class="v2-btn" data-action="analyze" ${state.analyzing || !canAnalyze() ? 'disabled' : ''}>${state.analyzing ? '분석 중...' : '권리분석 실행'}</button>
         ${!canAnalyze() ? '<span class="v2-note">최선순위·임차인·특수권리 중 하나 이상 입력하면 실행할 수 있습니다.</span>' : '<button class="v2-secondary-btn" data-action="scroll-analysis">결과 영역 보기</button>'}
       </div>
     </section>`;
+  }
+
+  let confirmReanalyzeTimer = null;
+  function scheduleConfirmReanalyze() {
+    clearTimeout(confirmReanalyzeTimer);
+    confirmReanalyzeTimer = setTimeout(() => {
+      if (state.report && canAnalyze() && !state.analyzing) runAnalyze({ keepStep: true });
+      else renderResults({ keepScroll: true });
+    }, 120);
   }
 
   function setManual(path, value) {
@@ -1032,6 +1125,12 @@
       specialRights: Array.isArray(review.specialRights) ? review.specialRights : [],
       takeoverNotes: Array.isArray(review.takeoverNotes) ? review.takeoverNotes : [],
     };
+    const c = state.manual.confirmations && typeof state.manual.confirmations === 'object' ? state.manual.confirmations : {};
+    state.manual.confirmations = {
+      officialDocs: c.officialDocs === true,
+      tenants: c.tenants === true,
+      specials: c.specials === true,
+    };
   }
 
   function manualForAnalyze() {
@@ -1039,10 +1138,11 @@
       malso: state.manual.malso,
       tenants: state.manual.tenants,
       specials: state.manual.specials,
+      confirmations: state.manual.confirmations || { officialDocs: false, tenants: false, specials: false },
     };
   }
 
-  async function runAnalyze() {
+  async function runAnalyze(options = {}) {
     if (!state.raw || state.analyzing || !canAnalyze()) return;
     const guard = itemGuardState();
     if (guard.blocked) {
@@ -1067,7 +1167,8 @@
       state.analyzing = false;
       renderResults({ keepScroll:true });
       // 분석 결과 카드는 리스크 단계에 속하므로, 단계 전환 없이 카드만 추가하면 숨겨진 채로 남는다.
-      if (state.report || state.analyzeError) {
+      // 다만 Step 2 확인 체크 변경 등으로 재분석할 때는 입력 단계를 유지한다.
+      if (options.keepStep !== true && (state.report || state.analyzeError)) {
         if (typeof window.__auctionWorkflowShell?.moveTo === 'function') {
           window.__auctionWorkflowShell.moveTo('risk');
         } else {
@@ -1104,21 +1205,31 @@
     if (state.analyzeError) return `<section class="v2-result-card v2-error" id="analysisCard"><h3>권리분석 실패</h3><p>${esc(state.analyzeError)}</p><p class="v2-note">Step 2 입력값은 유지됩니다.</p></section>`;
     const r = state.report;
     if (!r) return '';
+    const confirmed = r.confirmation?.confirmed === true;
+    const unconfirmedLabels = Array.isArray(r.confirmation?.unconfirmed) ? r.confirmation.unconfirmed : [];
     const [cls, label] = riskLabel(r.risk?.level);
+    const riskText = confirmed ? `위험도 ${label}` : '판단 보류 (미확인 항목 있음)';
+    const riskClass = confirmed ? cls : 'warn';
     const tenants = Array.isArray(r.tenants) ? r.tenants : [];
     const rights = Array.isArray(r.rights) ? r.rights : [];
     const inherited = Number(r.inherited?.total || 0);
+    const inheritedText = confirmed ? won(inherited) : (inherited > 0 ? `${won(inherited)} (입력 기준 · 미확인 항목 있음)` : '미확인');
     const rightsCount = Array.isArray(r.rights) ? r.rights.length : 0;
     const rightsLabel = rightsCount ? `${rightsCount}건` : '미확인 (입력 없음)';
     const rightsUnconfirmedNote = rightsCount ? '' : '<p class="v2-note" style="color:#9a6700;">등기부 권리 목록은 자동 조회되지 않습니다. 권리를 입력하지 않아 0건으로 표시하는 것이 아니라 <b>권리 없음으로 단정할 수 없는 상태(미확인)</b>입니다.</p>';
-    const items = [`입력 임차인 ${tenants.length}명 기준으로 대항력 여부를 1차 판단했습니다.`, inherited > 0 ? `인수 가능 금액이 ${inherited.toLocaleString('ko-KR')}원으로 계산되었습니다.` : '현재 입력값 기준으로 인수금액은 0원으로 계산되었습니다.'];
+    const items = [];
+    if (!confirmed) items.push(`미확인 항목(${unconfirmedLabels.join(', ') || '확인 정보 없음'})이 있어 위험도·권리클린·인수금액을 확정하지 않고 판단을 보류했습니다.`);
+    if (r.priceAssumed) items.push('최저가·감정가를 확인하지 못해 배당 시뮬레이션 기준금액을 가정치(1억 원)로 계산했습니다. 실제 금액 확인이 필요하고, 이전 물건의 금액은 사용하지 않았습니다.');
+    items.push(`입력 임차인 ${tenants.length}명 기준으로 대항력 여부를 1차 판단했습니다.`);
+    if (confirmed) items.push(inherited > 0 ? `인수 가능 금액이 ${inherited.toLocaleString('ko-KR')}원으로 계산되었습니다.` : '확인 완료된 입력값 기준으로 인수금액은 0원입니다.');
+    else items.push(inherited > 0 ? `입력 기준 인수 추정액은 ${inherited.toLocaleString('ko-KR')}원이지만 미확인 항목이 있어 확정 금액이 아닙니다.` : '미확인 항목이 남아 있어 인수금액을 0원으로 확정하지 않았습니다(미확인).');
     const choiAllocations = (Array.isArray(r.baedang?.allocations) ? r.baedang.allocations : []).filter((a) => clean(a?.label).includes('소액임차인 최우선변제') && Number(a?.amount) > 0);
     choiAllocations.forEach((a) => items.push(`${a.label}: ${Number(a.amount).toLocaleString('ko-KR')}원`));
     const criteriaNote = clean(r.smallTenantCriteria?.note);
     const criteriaHtml = criteriaNote ? `<div class="v2-info wide" style="margin-top:10px;"><div class="k">소액임차인 최우선변제 기준</div><div class="v" style="font-size:13px;font-weight:750;line-height:1.55">${esc(criteriaNote)}</div></div>` : '';
     const pickInfo = window.__auctionPick?.classifyReport?.(r) || { status: 'unknown', label: '분석 전', reason: '' };
-    const pickTone = ['clean', 'review'].includes(pickInfo.status) ? pickInfo.status : 'unknown';
-    return `<section class="v2-result-card analysis" id="analysisCard"><div class="v2-analysis-badge-row"><span class="v2-risk-badge ${cls}">위험도 ${label}</span><span class="v2-clean-badge ${esc(pickTone)}" data-analysis-clean-badge>${esc(pickInfo.label)}</span></div><h3>권리분석 결과</h3><p class="v2-note">${esc(state.reportAt)} 기준 실행 결과입니다.</p><p class="v2-analysis-clean-reason">${esc(pickInfo.reason || '')}</p><div class="v2-grid compact">${info('위험 등급', label)}${info('권리클린', pickInfo.label)}${info('인수금액', won(inherited))}${info('임차인', `${tenants.length}명`)}${info('권리', rightsLabel)}</div>${rightsUnconfirmedNote}${criteriaHtml}<ul class="v2-analysis-list">${items.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>${renderTenantDetails(tenants)}${renderRightDetails(rights)}<div class="v2-analysis-next"><h4>분석 후 확인 순서</h4><ol><li>매각물건명세서·등기부 원문과 입력값이 일치하는지 재확인</li><li>인수금액과 명도·수리·체납 비용을 입찰가 계산에 반영</li><li>입찰가·필요 현금 계산 카드에서 보수적으로 수익성을 점검</li></ol><div class="v2-cta-row"><button class="v2-secondary-btn" data-action="scroll-bid-plan">입찰가·자금 계산 보기</button><button class="v2-secondary-btn" data-action="scroll-essential-docs">필수 문서 확인 보기</button></div></div><p class="v2-note">이 결과는 입력값 기반 1차 판단입니다. 실제 입찰 전 등기부, 매각물건명세서, 전입세대열람, 현장조사를 다시 확인해야 합니다.</p></section>`;
+    const pickTone = ['clean', 'review', 'pending'].includes(pickInfo.status) ? pickInfo.status : 'unknown';
+    return `<section class="v2-result-card analysis" id="analysisCard"><div class="v2-analysis-badge-row"><span class="v2-risk-badge ${riskClass}" data-analysis-risk-badge>${esc(riskText)}</span><span class="v2-clean-badge ${esc(pickTone)}" data-analysis-clean-badge>${esc(pickInfo.label)}</span></div><h3>권리분석 결과</h3><p class="v2-note">${esc(state.reportAt)} 기준 실행 결과입니다.</p><p class="v2-analysis-clean-reason">${esc(pickInfo.reason || '')}</p><div class="v2-grid compact">${info('위험 등급', confirmed ? label : '판단 보류 (미확인 항목 있음)')}${info('권리클린', pickInfo.label)}${info('인수금액', inheritedText)}${info('임차인', `${tenants.length}명`)}${info('권리', rightsLabel)}</div>${rightsUnconfirmedNote}${criteriaHtml}<ul class="v2-analysis-list">${items.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>${renderTenantDetails(tenants)}${renderRightDetails(rights)}<div class="v2-analysis-next"><h4>분석 후 확인 순서</h4><ol><li>매각물건명세서·등기부 원문과 입력값이 일치하는지 재확인</li><li>인수금액과 명도·수리·체납 비용을 입찰가 계산에 반영</li><li>입찰가·필요 현금 계산 카드에서 보수적으로 수익성을 점검</li></ol><div class="v2-cta-row"><button class="v2-secondary-btn" data-action="scroll-bid-plan">입찰가·자금 계산 보기</button><button class="v2-secondary-btn" data-action="scroll-essential-docs">필수 문서 확인 보기</button></div></div><p class="v2-note">이 결과는 입력값 기반 1차 판단입니다. 실제 입찰 전 등기부, 매각물건명세서, 전입세대열람, 현장조사를 다시 확인해야 합니다.</p></section>`;
   }
 
   function renderTenantDetails(tenants) {
@@ -1201,7 +1312,14 @@
       if (action === 'open-step2') { openStep2(); return; }
       if (action === 'pick-item') {
         const picked = clean($('v2ItemNoSelect')?.value);
-        if (picked) fetchCase({ itemNo: picked });
+        if (picked) {
+          // 샘플 모드에서는 대법원 조회 없이 샘플 물건번호만 즉시 바꿔 연다.
+          if (state.raw?.sample && window.__auctionSample?.load) {
+            window.__auctionSample.load(picked);
+            return;
+          }
+          fetchCase({ itemNo: picked });
+        }
         return;
       }
       if (action === 'open-item-picker') {
@@ -1257,6 +1375,15 @@
       if (regionEl) {
         state.region = clean(regionEl.value) || 'other';
         renderResults({ keepScroll:true });
+        return;
+      }
+      const confirmEl = event.target.closest('[data-confirm-key]');
+      if (confirmEl) {
+        const key = clean(confirmEl.dataset.confirmKey);
+        if (['officialDocs', 'tenants', 'specials'].includes(key)) {
+          state.manual.confirmations = { ...(state.manual.confirmations || {}), [key]: Boolean(confirmEl.checked) };
+          scheduleConfirmReanalyze();
+        }
         return;
       }
       const inputEl = event.target.closest('[data-manual-path]');
@@ -1364,30 +1491,73 @@
     }
   }
 
+  function resetManualForDocument() {
+    state.manual = {
+      malso: { date: '', type: '근저당권', holder: '', amount: '' },
+      tenants: [{ name: '', moveIn: '', fixed: '', deposit: '' }],
+      specials: [],
+      specReview: { occupants: [], specialRights: [], takeoverNotes: [] },
+      confirmations: { officialDocs: false, tenants: false, specials: false },
+    };
+  }
+
+  // 문서에서 추출한 법원·사건번호와 현재 물건의 식별 정보를 비교한다.
+  // 일치(둘 다 있고 법원·사건번호가 같음)일 때만 현재 물건에 추출값을 반영할 수 있다.
+  function documentRelation(payload) {
+    const parsedRaw = payload?.raw && typeof payload.raw === 'object' ? payload.raw : {};
+    const meta = payload?.document && typeof payload.document === 'object' ? payload.document : {};
+    const scope = window.__auctionItemScope;
+    const docBasic = parsedRaw.basic || {};
+    const docIdentity = scope?.fromSource?.({
+      court: parsedRaw.court || docBasic['법원'] || meta.court || '',
+      caseNo: parsedRaw.caseNo || docBasic['사건번호'] || meta.caseNo || '',
+      itemNo: parsedRaw.selectedItemNo || docBasic['물건번호'] || meta.itemNo || '',
+    }) || { court: clean(parsedRaw.court || meta.court || ''), caseNo: clean(parsedRaw.caseNo || meta.caseNo || ''), itemNo: '' };
+    const current = scope?.fromState?.(state) || { court: clean(state.raw?.court || ''), caseNo: clean(state.raw?.caseNo || ''), itemNo: clean(state.raw?.selectedItemNo || ''), key: '' };
+    const hasDocIdentity = Boolean(docIdentity.court && docIdentity.caseNo);
+    const hasCurrent = Boolean(current.court && current.caseNo);
+    const currentIsSample = state.raw?.sample === true || Boolean(scope?.isSample?.(state.raw));
+    let relation = 'no_identity';
+    if (hasDocIdentity && hasCurrent) {
+      relation = (docIdentity.court === current.court && docIdentity.caseNo === current.caseNo) ? 'matched' : 'mismatch';
+    } else if (hasDocIdentity) {
+      relation = 'no_current';
+    }
+    if (relation === 'matched' && currentIsSample) relation = 'current_is_sample';
+    return { relation, docIdentity, current, currentIsSample, hasDocIdentity, hasCurrent };
+  }
+
   function applyDocumentResult(payload, options = {}) {
     const parsedRaw = payload?.raw && typeof payload.raw === 'object' ? payload.raw : null;
     if (!parsedRaw) return false;
     const extraction = payload.extraction && typeof payload.extraction === 'object' ? payload.extraction : {};
     const meta = payload.document && typeof payload.document === 'object' ? payload.document : {};
-    const existingRaw = state.raw && typeof state.raw === 'object' ? state.raw : null;
-    const existingIsDocument = ['document', 'pdf', 'text'].includes(clean(existingRaw?.source));
-    const hasLookupCase = Boolean(existingRaw && !existingIsDocument && (existingRaw.caseNo || existingRaw.basic?.['사건번호'] || existingRaw.status === 'ok'));
+    const relation = documentRelation(payload);
+    // 현재 물건에 반영하는 경우는 '일치'로 확인되고 사용자가 명시적으로 반영을 선택한 경우뿐이다.
+    // 식별 정보가 없거나 다른 사건·샘플이면 현재 물건의 금액·입력값·권리정보를 절대 재사용하지 않고 별도 문서 사건으로 분리한다.
+    const applyToCurrent = relation.relation === 'matched' && options.relationConfirmed === true && options.forceSeparate !== true;
 
-    if (!existingRaw || !hasLookupCase) {
+    if (!applyToCurrent) {
       const stamp = new Date();
       const fallbackCaseNo = parsedRaw.caseNo || meta.caseNo || `문서-${stamp.getFullYear()}${String(stamp.getMonth() + 1).padStart(2, '0')}${String(stamp.getDate()).padStart(2, '0')}-${String(stamp.getHours()).padStart(2, '0')}${String(stamp.getMinutes()).padStart(2, '0')}`;
       const fallbackCourt = parsedRaw.court || meta.court || '문서분석';
+      const docItemNo = clean(parsedRaw.selectedItemNo || parsedRaw.basic?.['물건번호'] || meta.itemNo || '1').replace(/[^0-9]/g, '') || '1';
       state.raw = {
         ...parsedRaw,
         source: parsedRaw.source || extraction.source || 'document',
         status: 'ok',
+        sample: false,
         caseNo: fallbackCaseNo,
         court: fallbackCourt,
+        selectedItemNo: docItemNo,
+        itemCount: Number(parsedRaw.itemCount || 1),
+        itemIdentity: { status: 'matched', expectedItemNo: docItemNo, selectedItemNo: docItemNo, itemCount: Number(parsedRaw.itemCount || 1), reasons: [] },
         fetchedAt: stamp.toISOString(),
         basic: {
           ...(parsedRaw.basic || {}),
           '사건번호': parsedRaw.basic?.['사건번호'] || fallbackCaseNo,
           '법원': parsedRaw.basic?.['법원'] || fallbackCourt,
+          '물건번호': parsedRaw.basic?.['물건번호'] || docItemNo,
         },
       };
       state.status = 'success';
@@ -1397,12 +1567,21 @@
       state.fetchReasonCode = '';
       state.fetchBlocked = false;
       state.interestedExpanded = false;
+      state.itemPickerOpen = false;
       state.report = null;
+      state.reportAt = '';
       state.analyzeError = '';
       state.step2Visible = true;
+      state.documentMeta = {
+        ...meta,
+        relation: relation.relation,
+        documentIdentity: relation.docIdentity,
+        extraction: { filename: extraction.filename || '', pages: extraction.pages ?? null, textLength: extraction.textLength || 0 },
+      };
+      resetManualForDocument();
       normalizeManual();
       prefillManualFromDocument(parsedRaw, { onlyEmpty: false });
-      state.documentMeta = { ...meta, extraction: { filename: extraction.filename || '', pages: extraction.pages ?? null, textLength: extraction.textLength || 0 } };
+      window.__auctionCaseScope?.adoptCurrentCase?.();
       renderResults({ keepScroll: true });
       if (extraction.text) applyDocumentTextToSpec(extraction.text);
       setTimeout(() => window.__auctionWorkflowShell?.moveTo?.('input'), 0);
@@ -1416,6 +1595,8 @@
     }
 
     prefillManualFromDocument(parsedRaw, { onlyEmpty: true });
+    state.documentMeta = { ...meta, relation: relation.relation, documentIdentity: relation.docIdentity, extraction: { filename: extraction.filename || '', pages: extraction.pages ?? null, textLength: extraction.textLength || 0 } };
+    window.__auctionCaseScope?.adoptCurrentCase?.();
     state.step2Visible = true;
     state.analyzeError = '';
     renderResults({ keepScroll: true });
@@ -1436,7 +1617,7 @@
     ensureHomePanels();
     bindGlobal();
     renderResults();
-    window.__auctionV2 = { state, renderResults, openStep2, closeStep2, tabResultsRoot: ensureTabResultsSection, syncTabResultsVisibility, setSearchMode, applyDocumentResult, runAnalyze, fillSearchForm };
+    window.__auctionV2 = { state, renderResults, openStep2, closeStep2, tabResultsRoot: ensureTabResultsSection, syncTabResultsVisibility, setSearchMode, applyDocumentResult, documentRelation, runAnalyze, fillSearchForm };
     window.__auctionV2.itemGuardState = itemGuardState;
   }
 

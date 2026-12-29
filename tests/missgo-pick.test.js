@@ -87,9 +87,13 @@ const cleanRaw = {
   ],
   tenants: [],
 };
-const cleanReport = analyzer.analyzeCase(cleanRaw, 'seoul');
+const cleanReport = analyzer.analyzeCase({
+  raw: cleanRaw,
+  manual: { confirmations: { officialDocs: true, tenants: true, specials: true } },
+}, 'seoul');
 assert.strictEqual(cleanReport.risk.level, 'ok', 'clean fixture risk should be ok from analyzer');
 assert.strictEqual(cleanReport.inherited.total, 0);
+assert.strictEqual(cleanReport.confirmation.confirmed, true, 'clean fixture must have explicit confirmation');
 
 const cleanClass = pickApi.classifyRights(cleanReport);
 assert.strictEqual(cleanClass.status, 'clean');
@@ -171,7 +175,7 @@ const expectedRaw = {
   rights: [{ '접수일자': '2023-01-02', '권리종류': '근저당권', '권리자': 'OO은행', '채권금액': '200,000,000원' }],
   tenants: [],
 };
-const expectedReport = analyzer.analyzeCase(expectedRaw, 'overcrowded');
+const expectedReport = analyzer.analyzeCase({ raw: expectedRaw, manual: { confirmations: { officialDocs: true, tenants: true, specials: true } } }, 'overcrowded');
 saveCaseState(expectedReport, { court: '수원지방법원', year: '2025', caseNo: '2025타경31001' });
 savePlan('수원지방법원', '2025타경31001', { plannedBid: '310000000', expectedSalePrice: '420000000' });
 
@@ -184,7 +188,7 @@ const appraisalRaw = {
   rights: [{ '접수일자': '2023-03-03', '권리종류': '근저당권', '권리자': 'OO은행', '채권금액': '120,000,000원' }],
   tenants: [],
 };
-const appraisalReport = analyzer.analyzeCase(appraisalRaw, 'other');
+const appraisalReport = analyzer.analyzeCase({ raw: appraisalRaw, manual: { confirmations: { officialDocs: true, tenants: true, specials: true } } }, 'other');
 saveCaseState(appraisalReport, { court: '대전지방법원 천안지원', year: '2024', caseNo: '2024타경44004' });
 
 // ④ 일괄조회 성공 행 (권리분석 없음 + 감정가·최저가 없음 → 시세 입력 필요)

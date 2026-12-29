@@ -66,8 +66,14 @@
     } catch (_) {}
   }
 
+  function isSampleItem(item) {
+    if (!item || typeof item !== 'object') return false;
+    if (item.sample === true) return true;
+    return Boolean(window.__auctionItemScope?.isSample?.({ caseNo: item.caseNo, court: item.court }));
+  }
+
   function loadStack() {
-    return loadJsonList(sessionStorage, STACK_KEY);
+    return loadJsonList(sessionStorage, STACK_KEY).filter((item) => !isSampleItem(item));
   }
 
   function saveStack(items) {
@@ -75,7 +81,7 @@
   }
 
   function loadSavedCandidates() {
-    return loadJsonList(localStorage, SAVED_KEY);
+    return loadJsonList(localStorage, SAVED_KEY).filter((item) => !isSampleItem(item));
   }
 
   function saveSavedCandidates(items) {
@@ -95,6 +101,7 @@
   }
 
   function saveCandidate(candidate) {
+    if (isSampleItem(candidate)) return;
     const key = itemKeyOf(candidate);
     if (!key || key === 'unknown') return;
 
@@ -176,18 +183,21 @@
   function minBidRate(item) {
     const minBid = numberValue(item?.minBid);
     const appraisal = numberValue(item?.appraisal);
-    return minBid && appraisal ? (minBid / appraisal) * 100 : 0;
+    return minBid && appraisal ? (minBid / appraisal) * 100 : NaN;
   }
 
   // 감정가 대비 최저가율이 70%면 할인율은 30%다.
   function discountRate(item) {
     const rate = minBidRate(item);
-    return rate > 0 ? Math.max(0, 100 - rate) : 0;
+    return Number.isFinite(rate) ? Math.max(0, 100 - rate) : NaN;
   }
 
+  // 0%는 실제 0%로 표시하고, 값이 없을 때만 '-'를 표시한다.
   function percent(value) {
-    const n = Number(value || 0);
-    return n > 0 ? `${n.toFixed(1)}%` : '-';
+    if (value === null || value === undefined || value === '' || typeof value === 'boolean') return '-';
+    const n = Number(value);
+    if (!Number.isFinite(n) || n < 0) return '-';
+    return `${n.toFixed(1)}%`;
   }
 
   function pickLowest(items, getter) {
