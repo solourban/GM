@@ -14,10 +14,14 @@
     return app()?.state || null;
   }
 
+  function emptyTenant() {
+    return { name: '', moveIn: '', fixed: '', deposit: '', dividendClaim: '', claimDate: '', claimDeadlineMet: '', daehangDate: '' };
+  }
+
   function defaultManual() {
     return {
       malso: { date: '', type: '근저당권', holder: '', amount: '' },
-      tenants: [{ name: '', moveIn: '', fixed: '', deposit: '' }],
+      tenants: [emptyTenant()],
       specials: [],
       specReview: { occupants: [], specialRights: [], takeoverNotes: [] },
       confirmations: { officialDocs: false, tenants: false, specials: false },
@@ -62,7 +66,8 @@
 
     if (!court || !caseNo) return null;
     const scope = window.__auctionItemScope;
-    const canonical = scope?.fromSource?.({ court, caseNo, itemNo })?.key || `${court}:${caseNo}${itemNo ? `#${itemNo}` : ''}`;
+    const canonicalBase = scope?.fromSource?.({ court, caseNo, itemNo })?.key || `${court}:${caseNo}${itemNo ? `#${itemNo}` : ''}`;
+    const canonical = s.raw?.documentSeparated ? `${canonicalBase}~doc` : canonicalBase;
     return { court, year, caseNo, itemNo, key: `${STORAGE_PREFIX}${canonical}` };
   }
 
@@ -79,6 +84,11 @@
         moveIn: clean(item?.moveIn),
         fixed: clean(item?.fixed),
         claimDate: clean(item?.claimDate),
+        claimDeadline: clean(item?.claimDeadline),
+        claimDeadlineMet: clean(item?.claimDeadlineMet),
+        dividendClaim: clean(item?.dividendClaim),
+        daehangDate: clean(item?.daehangDate),
+        occupancyDate: clean(item?.occupancyDate),
         deposit: clean(item?.deposit),
         rent: clean(item?.rent),
         occupiedPart: clean(item?.occupiedPart),
@@ -111,8 +121,12 @@
         moveIn: clean(tenant?.moveIn),
         fixed: clean(tenant?.fixed),
         deposit: clean(tenant?.deposit),
+        dividendClaim: clean(tenant?.dividendClaim),
+        claimDate: clean(tenant?.claimDate),
+        claimDeadlineMet: clean(tenant?.claimDeadlineMet),
+        daehangDate: clean(tenant?.daehangDate),
       }))
-      : [{ name: '', moveIn: '', fixed: '', deposit: '' }];
+      : [emptyTenant()];
 
     return {
       malso: {
@@ -140,7 +154,7 @@
   function hasManualValue(manual) {
     const safe = safeManual(manual);
     const malsoHas = [safe.malso.date, safe.malso.holder, safe.malso.amount].some(clean);
-    const tenantHas = safe.tenants.some((tenant) => [tenant.name, tenant.moveIn, tenant.fixed, tenant.deposit].some(clean));
+    const tenantHas = safe.tenants.some((tenant) => [tenant.name, tenant.moveIn, tenant.fixed, tenant.deposit, tenant.dividendClaim, tenant.claimDate, tenant.claimDeadlineMet, tenant.daehangDate].some(clean));
     const specialHas = safe.specials.some((special) => [special.holder, special.date, special.amount].some(clean));
     const specReviewHas = safe.specReview.occupants.length || safe.specReview.specialRights.length || safe.specReview.takeoverNotes.length;
     const confirmHas = safe.confirmations.officialDocs || safe.confirmations.tenants || safe.confirmations.specials;
@@ -177,8 +191,10 @@
     const identity = caseIdentityFromState();
     if (!s || !identity?.key) return;
     // 체험용 샘플은 실제 사건 저장 영역을 건드리지 않는다.
-    if (s.raw?.sample) return;
+    if (s.raw?.sample || s.__caseDataIsSample) return;
     if (s.__persistSwitchingCase) return;
+    // 입력값의 귀속 키가 현재 물건 키와 다르면(전환 직후 등) 절대 저장하지 않는다.
+    if (!s.__caseDataKey || s.__caseDataKey !== identity.key) return;
     if (s.__persistActiveCaseKey && s.__persistActiveCaseKey !== identity.key) return;
 
     const manual = safeManual(s.manual);
@@ -224,6 +240,8 @@
     }
     s.__persistRestoredKey = key;
     s.__persistSwitchingCase = false;
+    s.__caseDataKey = key;
+    s.__caseDataIsSample = false;
     return Boolean(saved);
   }
 
@@ -259,6 +277,8 @@
     const saved = loadCaseState(key);
     s.__persistRestoredKey = key;
     s.__persistActiveCaseKey = key;
+    s.__caseDataKey = key;
+    s.__caseDataIsSample = false;
     if (!saved) return false;
 
     const currentHasManual = hasManualValue(s.manual);
@@ -341,7 +361,12 @@
   function run() {
     removeResetButtonIfExists();
     // 체험용 샘플에서는 사건 전환·복원을 실행하지 않는다(샘플 1~3 전환을 로컬에서 즉시 처리).
-    if (state()?.raw?.sample) return;
+    const s = state();
+    if (s?.raw?.sample || s?.__caseDataIsSample) return;
+    const key = caseKeyFromState();
+    if (!key) return;
+    // 데이터 귀속 키가 다르거나 아직 귀속 전이면 onRawReplaced의 초기화·복원을 기다린다.
+    if (!s.__caseDataKey || s.__caseDataKey !== key) return;
     if (handleCaseSwitch()) return;
     restoreCaseState();
     injectStatus();

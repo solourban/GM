@@ -442,16 +442,40 @@ function normalizeTenants(raw = []) {
     .map((t) => {
       const moveIn = normalizeDate(t['전입신고일자'] || t['전입일'] || t['전입'] || t.moveIn || '');
       const fixed = normalizeDate(t['확정일자'] || t.fixed || '');
+      const daehangDate = normalizeDate(t['대항력발생일'] || t['대항력 발생일'] || t['대항력취득일'] || t.daehangDate || '');
+      const claimDate = normalizeDate(t['배당요구일'] || t['배당요구일자'] || t.claimDate || '');
       return {
         name: cleanText(t['임차인'] || t['성명'] || t.name || ''),
         moveIn,
         moveInValid: !moveIn || isValidDateString(moveIn),
         fixed,
         fixedValid: !fixed || isValidDateString(fixed),
+        daehangDate,
+        daehangDateValid: !daehangDate || isValidDateString(daehangDate),
+        claimDate,
+        claimDateValid: !claimDate || isValidDateString(claimDate),
+        dividendClaim: normalizeDividendClaim(t['배당요구여부'] || t['배당요구 여부'] || t['배당요구'] || t.dividendClaim || ''),
+        claimDeadlineMet: normalizeClaimDeadlineMet(t['배당요구종기충족'] || t['배당요구종기 충족'] || t['종기충족'] || t.claimDeadlineMet || ''),
         deposit: parseMoney(t['보증금'] || t['임차보증금'] || t.deposit || ''),
       };
     })
-    .filter((t) => t.name || t.moveIn || t.fixed || t.deposit);
+    .filter((t) => t.name || t.moveIn || t.fixed || t.deposit || t.claimDate || t.daehangDate || t.dividendClaim !== '미확인' || t.claimDeadlineMet !== '미확인');
+}
+
+function normalizeDividendClaim(value) {
+  const text = cleanText(value);
+  if (!text) return '미확인';
+  if (/^(?:없음|미신청|아니오|아니요|무|no|n|false|0)$/i.test(text) || /배당요구[^.\n]{0,12}(?:없음|하지\s*않|미신청|안\s*함)/.test(text)) return '없음';
+  if (/^(?:있음|신청|완료|유|예|yes|y|true|1)$/i.test(text) || /배당요구[^.\n]{0,12}(?:있음|신청|완료|함)/.test(text)) return '있음';
+  return '미확인';
+}
+
+function normalizeClaimDeadlineMet(value) {
+  const text = cleanText(value);
+  if (!text) return '미확인';
+  if (/미충족|경과|지남|넘김|종기\s*후|기한\s*후|기한\s*경과/.test(text)) return '미충족';
+  if (/충족|이내|기한\s*내|종기\s*내|기한\s*준수/.test(text)) return '충족';
+  return '미확인';
 }
 
 function cleanText(value) {
@@ -496,8 +520,12 @@ function manualTenantRows(manual = {}) {
       moveIn: cleanText(tenant?.moveIn || tenant?.['전입일'] || tenant?.['전입신고일자']),
       fixed: cleanText(tenant?.fixed || tenant?.['확정일자']),
       deposit: cleanText(tenant?.deposit || tenant?.['보증금'] || tenant?.['임차보증금']),
+      dividendClaim: cleanText(tenant?.dividendClaim || tenant?.['배당요구여부'] || tenant?.['배당요구 여부'] || tenant?.['배당요구']),
+      claimDate: cleanText(tenant?.claimDate || tenant?.['배당요구일'] || tenant?.['배당요구일자']),
+      claimDeadlineMet: cleanText(tenant?.claimDeadlineMet || tenant?.['배당요구종기충족'] || tenant?.['배당요구종기 충족'] || tenant?.['종기충족']),
+      daehangDate: cleanText(tenant?.daehangDate || tenant?.['대항력발생일'] || tenant?.['대항력 발생일'] || tenant?.['대항력취득일']),
     }))
-    .filter((tenant) => hasAnyValue(tenant, ['name', 'moveIn', 'fixed', 'deposit']));
+    .filter((tenant) => hasAnyValue(tenant, ['name', 'moveIn', 'fixed', 'deposit', 'claimDate', 'daehangDate', 'dividendClaim', 'claimDeadlineMet']));
 }
 
 function normalizeAnalyzePayload(input, fallbackRegion = 'other') {
@@ -575,12 +603,14 @@ function analyzeRights(rights, malso) {
 function analyzeTenants(tenants, malso) {
   return tenants.map((t) => {
     const out = { ...t };
-    if (!t.moveIn) {
+    const basisDate = t.daehangDate || t.moveIn;
+    const basisValid = t.daehangDate ? t.daehangDateValid !== false : t.moveInValid !== false;
+    if (!basisDate) {
       out.daehang = '확인필요';
-      out.reason = '전입신고일이 없어 대항력 판단이 불가능합니다.';
-    } else if (!t.moveInValid) {
+      out.reason = t.daehangDate ? '대항력 발생일 형식이 올바르지 않아 대항력 판단이 불가능합니다.' : '전입신고일(또는 대항력 발생일)이 없어 대항력 판단이 불가능합니다.';
+    } else if (!basisValid) {
       out.daehang = '확인필요';
-      out.reason = '전입신고일 형식이 올바르지 않아 대항력 판단이 불가능합니다.';
+      out.reason = t.daehangDate ? '대항력 발생일 형식이 올바르지 않아 대항력 판단이 불가능합니다.' : '전입신고일 형식이 올바르지 않아 대항력 판단이 불가능합니다.';
     } else if (t.fixed && !t.fixedValid) {
       out.daehang = '확인필요';
       out.reason = '확정일자 형식이 올바르지 않아 배당순위 판단이 불안정합니다.';
@@ -588,17 +618,52 @@ function analyzeTenants(tenants, malso) {
       out.daehang = '?';
       out.reason = '말소기준권리를 확정할 수 없습니다.';
     } else {
-      const cmp = compareDate(t.moveIn, malso.date);
+      const cmp = compareDate(basisDate, malso.date);
       if (cmp === null) {
         out.daehang = '확인필요';
-        out.reason = '전입일과 말소기준일 비교가 불가능합니다.';
+        out.reason = '대항력 발생일과 말소기준일 비교가 불가능합니다.';
       } else if (cmp < 0) {
         out.daehang = '있음';
-        out.reason = `전입일(${t.moveIn})이 말소기준권리(${malso.date})보다 빠릅니다. 배당에서 보증금 전액을 받지 못하면 매수인 인수 가능성이 있습니다.`;
+        out.reason = `대항력 발생일(${basisDate})이 말소기준권리(${malso.date})보다 빠릅니다. 배당에서 보증금 전액을 받지 못하면 매수인 인수 가능성이 있습니다.`;
       } else {
         out.daehang = '없음';
-        out.reason = `전입(${t.moveIn}) ≥ 말소기준(${malso.date}) → 대항력 없음으로 추정`;
+        out.reason = `대항력 발생일(${basisDate}) ≥ 말소기준(${malso.date}) → 대항력 없음으로 추정`;
       }
+    }
+
+    // 배당요구 여부·종기 충족 여부로 배당 참여 가능성과 인수 위험을 구분한다.
+    const claim = t.dividendClaim || '미확인';
+    const met = t.claimDeadlineMet || '미확인';
+    let dividendStatus = '불명확';
+    if (claim === '없음') dividendStatus = '없음';
+    else if (claim === '있음') {
+      if (met === '충족') dividendStatus = '있음';
+      else if (met === '미충족') dividendStatus = '없음';
+      else dividendStatus = '불명확';
+    }
+    out.dividendClaim = claim;
+    out.claimDeadlineMet = met;
+    out.dividendStatus = dividendStatus;
+    out.dividendUnclear = false;
+    out.inheritanceStatus = 'none';
+    if (out.daehang === '있음') {
+      if (dividendStatus === '없음') {
+        out.inheritanceStatus = 'inherited';
+        out.reason += claim === '없음'
+          ? ' 배당요구가 없어 배당으로 소멸하지 않고 보증금 전액이 매수인 인수로 남습니다.'
+          : ' 배당요구종기를 충족하지 못해 배당으로 소멸하지 않고 보증금 전액이 매수인 인수로 남습니다.';
+      } else if (dividendStatus === '불명확') {
+        out.inheritanceStatus = 'unclear';
+        out.dividendUnclear = true;
+        out.reason += ' 배당요구 여부·종기 충족을 확인할 수 없어 인수금액 0원으로 확정할 수 없고 미확인/인수 가능성 확인이 필요합니다.';
+      } else {
+        out.inheritanceStatus = 'claimed';
+        out.reason += ' 배당요구가 확인되어 배당에 참여하며, 배당 후 미배당 보증금만 인수될 수 있습니다.';
+      }
+    } else if ((out.daehang === '확인필요' || out.daehang === '?') && Number(t.deposit || 0) > 0) {
+      out.inheritanceStatus = 'unclear';
+      out.dividendUnclear = true;
+      out.reason += ' 대항력이 불명확해 미확인/인수 가능성 확인이 필요합니다(인수금액 0원 확정 금지).';
     }
 
     if (!t.deposit) {
@@ -626,10 +691,13 @@ function simulateBaedang(bidPrice, rights, tenants, region, criteria) {
   const maxAmt = Number.isFinite(Number(resolved.priorityLimit)) ? Math.max(0, Number(resolved.priorityLimit)) : 0;
   const half = Math.floor(safeBid / 2);
   let choiTotal = 0;
+  // 배당요구가 없거나(종기 미충족 포함) 배당요구 여부가 불명확한 임차인은 배당으로 소멸하지 않는다.
+  // (직접 simulateBaedang을 호출하는 구버전 임차인 객체는 dividendClaim이 없으므로 기존대로 참여시킨다.)
+  const dividendEligible = (t) => !(t.dividendClaim === '없음' || t.dividendClaim === '미확인' || t.dividendStatus === '없음' || t.dividendStatus === '불명확');
   tenants.forEach((t) => {
-    // 소액임차인 최우선변제는 대항요건(전입신고)을 갖춘 임차인에게만 적용한다.
-    const hasDaehangRequirement = Boolean(t.moveIn && t.moveInValid);
-    if (hasDaehangRequirement && limit > 0 && maxAmt > 0 && t.deposit > 0 && t.deposit <= limit) {
+    // 소액임차인 최우선변제는 대항요건(전입신고)과 배당요구를 갖춘 임차인에게만 적용한다.
+    const hasDaehangRequirement = Boolean((t.daehangDate || t.moveIn) && (t.daehangDate ? t.daehangDateValid !== false : t.moveInValid));
+    if (hasDaehangRequirement && dividendEligible(t) && limit > 0 && maxAmt > 0 && t.deposit > 0 && t.deposit <= limit) {
       const allow = Math.max(0, Math.min(t.deposit, maxAmt, half - choiTotal));
       if (allow > 0) {
         allocations.push({ order: 2, label: `소액임차인 최우선변제 (${t.name || '임차인'})`, amount: allow });
@@ -651,7 +719,7 @@ function simulateBaedang(bidPrice, rights, tenants, region, criteria) {
     }
   });
   tenants.forEach((t) => {
-    if (t.deposit > 0 && t.fixed && t.fixedValid && t.moveInValid) {
+    if (dividendEligible(t) && t.deposit > 0 && t.fixed && t.fixedValid && t.moveInValid) {
       const choi = Number.isFinite(Number(t._choi)) ? Math.max(0, Number(t._choi)) : 0;
       const remainDep = Math.max(0, t.deposit - choi);
       if (remainDep > 0) {
@@ -678,6 +746,7 @@ function simulateBaedang(bidPrice, rights, tenants, region, criteria) {
 function calculateInherited(rights, tenants) {
   const items = [];
   let total = 0;
+  let unclear = false;
   rights.forEach((r) => {
     if (r.status === '인수') {
       const amount = Math.max(0, Number(r.amount || 0));
@@ -687,20 +756,61 @@ function calculateInherited(rights, tenants) {
     }
   });
   tenants.forEach((t) => {
+    const deposit = Math.max(0, Number(t.deposit || 0));
     if (t.daehang === '있음') {
-      const received = Math.max(0, (t._choi || 0) + (t._baedang || 0));
-      const unpaid = Math.max(0, t.deposit - received);
-      if (unpaid > 0) {
-        items.push({
-          label: `대항력 임차인 미배당 보증금 추정 (${t.name || '임차인'})`,
-          amount: unpaid,
-          note: '배당 후 미배당 보증금 추정액입니다. 실제 배당 결과에 따라 보증금 전액 인수 가능성도 확인해야 합니다.',
-        });
-        total += unpaid;
+      if (t.dividendStatus === '없음') {
+        // 배당요구 없음(또는 종기 미충족) → 배당으로 소멸하지 않아 보증금 전액이 인수금액으로 남는다.
+        if (deposit > 0) {
+          const label = t.dividendClaim === '있음'
+            ? `배당요구종기 미충족 임차인 인수 보증금 (${t.name || '임차인'})`
+            : `배당요구 없는 대항력 임차인 인수 보증금 (${t.name || '임차인'})`;
+          items.push({
+            label,
+            amount: deposit,
+            note: '배당요구 없음 — 배당으로 소멸하지 않고 보증금 전액이 인수됩니다.',
+          });
+          total += deposit;
+        }
+      } else if (t.dividendStatus === '불명확' || t.dividendUnclear) {
+        // 불명확 → 0원으로 확정하지 않고 미확인/인수 가능성 확인 필요로 차단(보수적으로 전액 반영).
+        if (deposit > 0) {
+          items.push({
+            label: `미확인 대항력 임차인 인수 가능 보증금 (${t.name || '임차인'})`,
+            amount: deposit,
+            note: '미확인/인수 가능성 확인 필요 — 배당요구·종기 충족·대항력 확인 필요',
+            unclear: true,
+          });
+          total += deposit;
+        }
+        unclear = true;
+      } else {
+        const received = Math.max(0, (t._choi || 0) + (t._baedang || 0));
+        const unpaid = Math.max(0, deposit - received);
+        if (unpaid > 0) {
+          items.push({
+            label: `대항력 임차인 미배당 보증금 추정 (${t.name || '임차인'})`,
+            amount: unpaid,
+            note: '배당 후 미배당 보증금 추정액입니다. 실제 배당 결과에 따라 보증금 전액 인수 가능성도 확인해야 합니다.',
+          });
+          total += unpaid;
+        }
       }
+    } else if ((t.daehang === '확인필요' || t.daehang === '?') && deposit > 0) {
+      const received = Math.max(0, (t._choi || 0) + (t._baedang || 0));
+      const potential = Math.max(0, deposit - received);
+      if (potential > 0) {
+        items.push({
+          label: `대항력 미확인 임차인 인수 가능 보증금 (${t.name || '임차인'})`,
+          amount: potential,
+          note: '미확인/인수 가능성 확인 필요 — 대항력 확인 필요',
+          unclear: true,
+        });
+        total += potential;
+      }
+      unclear = true;
     }
   });
-  return { total: Math.max(0, total), items };
+  return { total: Math.max(0, total), items, unclear };
 }
 
 function assessRisk(rights, tenants, inherited, minBid, malso) {
@@ -734,6 +844,18 @@ function assessRisk(rights, tenants, inherited, minBid, malso) {
   if (unknownTenants.length) {
     flags.push({ sev: 'warn', msg: `대항력 판단 불가 임차인 ${unknownTenants.length}명` });
     level = 'warn';
+  }
+
+  const unclearDividendTenants = tenants.filter((t) => t.dividendUnclear || t.inheritanceStatus === 'unclear');
+  if (unclearDividendTenants.length) {
+    flags.push({ sev: 'warn', msg: `임차인 배당요구·종기·대항력 미확인 ${unclearDividendTenants.length}명 — 미확인/인수 가능성 확인 필요(인수금액 0원 확정 금지)` });
+    if (level === 'ok') level = 'warn';
+  }
+
+  const noClaimTenants = tenants.filter((t) => t.daehang === '있음' && t.dividendStatus === '없음' && Number(t.deposit || 0) > 0);
+  if (noClaimTenants.length) {
+    flags.push({ sev: 'danger', msg: `배당요구 없는 대항력 임차인 ${noClaimTenants.length}명 — 배당으로 소멸하지 않고 보증금 전액 인수 가능` });
+    level = 'danger';
   }
 
   const special = rights.filter((r) => ALWAYS_INHERIT.some((k) => r.type.includes(k)));
@@ -816,6 +938,8 @@ function generateExplanation(rep) {
   }
   if (rep.tenants.length) {
     const daehang = rep.tenants.filter((t) => t.daehang === '있음');
+    const noClaim = daehang.filter((t) => t.dividendStatus === '없음');
+    const unclear = rep.tenants.filter((t) => t.dividendUnclear || t.inheritanceStatus === 'unclear');
     if (daehang.length) {
       const depositSum = daehang.reduce((sum, t) => sum + Math.max(0, Number(t.deposit || 0)), 0);
       lines.push(
@@ -824,6 +948,12 @@ function generateExplanation(rep) {
       );
     } else {
       lines.push(`<p><b>3. 임차인</b><br>입력값 기준으로는 후순위 임차인으로 보입니다. 전입일·확정일자·배당요구 여부를 원본에서 재확인하세요.</p>`);
+    }
+    if (noClaim.length) {
+      lines.push(`<p><b>3-1. 배당요구 없음</b><br>${noClaim.map((t) => t.name || '임차인').join(', ')}은(는) 배당요구가 없어(또는 종기 미충족) 배당으로 소멸하지 않고 보증금 전액이 매수인 인수로 남습니다.</p>`);
+    }
+    if (unclear.length) {
+      lines.push(`<p><b>3-2. 미확인/인수 가능성 확인 필요</b><br>${unclear.map((t) => t.name || '임차인').join(', ')}의 배당요구·종기 충족·대항력이 불명확해 인수금액을 0원으로 확정하지 않았습니다. 원본 명세서로 확인이 필요합니다.</p>`);
     }
   } else if (!confirmed) {
     lines.push('<p><b>3. 임차인</b><br>임차인 확인이 완료되지 않아 임차인이 없다고 단정할 수 없습니다.</p>');
@@ -847,7 +977,7 @@ function analyzeCase(raw, region = 'other') {
   const normalized = normalizeAnalyzePayload(safeInput, region);
   const safeRaw = normalized.raw && typeof normalized.raw === 'object' && !Array.isArray(normalized.raw) ? normalized.raw : {};
   const effectiveRegion = cleanText(normalized.region || region || 'other') || 'other';
-  const confirmation = buildConfirmation(normalized.confirmations);
+  let confirmation = buildConfirmation(normalized.confirmations);
   const rights = normalizeRights(safeRaw.rights);
   const tenantsRaw = normalizeTenants(safeRaw.tenants);
   const malso = findMalso(rights);
@@ -861,10 +991,17 @@ function analyzeCase(raw, region = 'other') {
   const smallTenantCriteria = resolveSmallTenantCriteria({ date: malso?.date || '', region: effectiveRegion });
   const baedang = simulateBaedang(minBid || appraisal || 100_000_000, analyzedRights, tenants, effectiveRegion, smallTenantCriteria);
   const inheritedBase = calculateInherited(analyzedRights, tenants);
+  // 임차인의 배당요구·종기 충족·대항력이 하나라도 불명확하면 확인 체크만으로 인수금액 0원을 확정하지 않는다.
+  if (inheritedBase.unclear) {
+    const unclearNote = '임차인 배당요구·배당요구종기·대항력(미확인/인수 가능성 확인 필요)';
+    const unconfirmed = Array.isArray(confirmation.unconfirmed) ? [...confirmation.unconfirmed] : [];
+    if (!unconfirmed.includes(unclearNote)) unconfirmed.push(unclearNote);
+    confirmation = { ...confirmation, confirmed: false, unconfirmed };
+  }
   const inherited = {
     ...inheritedBase,
     confirmed: confirmation.confirmed,
-    status: confirmation.confirmed ? 'confirmed' : 'unconfirmed',
+    status: inheritedBase.unclear ? 'unclear' : (confirmation.confirmed ? 'confirmed' : 'unconfirmed'),
   };
   const risk = applyConfirmationToRisk(assessRisk(analyzedRights, tenants, inherited, minBid, malso), confirmation);
   const bidRec = recommendBid(appraisal, minBid, inherited.total);
@@ -922,6 +1059,8 @@ module.exports = {
     parseMoney,
     normalizeRights,
     normalizeTenants,
+    normalizeDividendClaim,
+    normalizeClaimDeadlineMet,
     findMalso,
     analyzeRights,
     analyzeTenants,

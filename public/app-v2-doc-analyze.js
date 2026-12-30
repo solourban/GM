@@ -196,7 +196,9 @@
   }
 
   function relationMessage(relation) {
-    if (relation === 'matched') return { tone: 'ok', text: '문서의 법원·사건번호가 현재 물건과 일치합니다. 추출값을 검토한 뒤 현재 물건에 명시적으로 반영하세요.' };
+    if (relation === 'matched') return { tone: 'ok', text: '문서의 법원·사건번호·물건번호가 현재 물건과 모두 일치합니다. 추출값을 검토한 뒤 현재 물건에 명시적으로 반영하세요.' };
+    if (relation === 'item_missing') return { tone: 'warn', text: '문서에 물건번호가 없어(또는 현재 물건번호가 선택되지 않아) 같은 사건의 어느 물건인지 자동으로 확인할 수 없습니다. 자동 연결하지 않으며, 원본에서 현재 물건과 같음을 직접 확인한 경우에만 반영할 수 있습니다.' };
+    if (relation === 'item_mismatch') return { tone: 'warn', text: '문서의 물건번호가 현재 물건과 다릅니다. 같은 사건의 다른 호실 문서일 수 있어 자동 반영하지 않으며, 별도 문서 사건으로 분리해 분석합니다.' };
     if (relation === 'mismatch') return { tone: 'warn', text: '문서의 법원·사건번호가 현재 물건과 다릅니다. 현재 물건에 자동 반영하지 않으며, 별도 문서 사건으로 분리해 분석합니다.' };
     if (relation === 'no_identity') return { tone: 'warn', text: '문서에서 법원·사건번호를 확인할 수 없습니다. 현재 물건의 금액·입력값을 사용하지 않고 별도 문서 사건으로 분리해 분석합니다.' };
     if (relation === 'current_is_sample') return { tone: 'warn', text: '현재 화면은 체험용 샘플입니다. 샘플에는 반영하지 않고 별도 문서 사건으로 분리해 분석합니다.' };
@@ -217,28 +219,34 @@
     const rawBasic = state.pending.raw?.basic || state.pending.document || {};
     const msg = relationMessage(r.relation);
     const matched = r.relation === 'matched';
+    const itemMissing = r.relation === 'item_missing' && !r.docItemNo && Boolean(r.currentItemNo);
     const extracted = {
       caseNo: clean(docId.caseNo) || '확인 안 됨',
       court: clean(docId.court) || '확인 안 됨',
+      itemNo: clean(docId.itemNo) || '확인 안 됨(물건번호 누락)',
       appraisal: clean(rawBasic['감정평가액']) || '미추출',
       minBid: clean(rawBasic['최저매각가격']) || '미추출',
     };
-    const currentLine = (cur.court && cur.caseNo) ? `${clean(cur.court)} ${clean(cur.caseNo)}${cur.itemNo ? ` · 물건 ${clean(cur.itemNo)}번` : ''}` : '없음';
+    const currentLine = (cur.court && cur.caseNo) ? `${clean(cur.court)} ${clean(cur.caseNo)}${cur.itemNo ? ` · 물건 ${clean(cur.itemNo)}번` : ' · 물건번호 미선택'}` : '없음';
     el.hidden = false;
     el.innerHTML = `
       <h4>문서 연결 확인 · 추출값 검토</h4>
       <div class="v2-doc-review-grid">
         <div><span class="k">문서에서 추출한 법원</span><span class="v">${esc(extracted.court)}</span></div>
         <div><span class="k">문서에서 추출한 사건번호</span><span class="v">${esc(extracted.caseNo)}</span></div>
+        <div><span class="k">문서에서 추출한 물건번호</span><span class="v">${esc(extracted.itemNo)}</span></div>
         <div><span class="k">문서 감정가</span><span class="v">${esc(extracted.appraisal)}</span></div>
         <div><span class="k">문서 최저가</span><span class="v">${esc(extracted.minBid)}</span></div>
         <div class="wide"><span class="k">현재 화면 물건 (${esc(r.currentIsSample ? '체험용 샘플' : '현재 물건')})</span><span class="v">${esc(currentLine)}</span></div>
       </div>
       <p class="v2-doc-review-msg ${msg.tone}" data-doc-relation="${esc(r.relation)}">${esc(msg.text)}</p>
+      ${itemMissing ? `<label class="v2-doc-item-confirm" style="display:flex;gap:8px;align-items:flex-start;margin:8px 0;font-size:13px;font-weight:750;"><input type="checkbox" data-doc-item-confirm> <span>원본 문서의 대상 물건이 현재 물건(${esc(clean(cur.caseNo))} · 물건 ${esc(clean(cur.itemNo))}번)과 같음을 직접 확인했습니다.</span></label>` : ''}
       <div class="v2-doc-review-actions">
         ${matched
           ? `<button type="button" class="v2-btn" data-doc-apply="matched">추출값을 현재 물건에 반영</button>`
-          : `<button type="button" class="v2-btn" data-doc-apply="separate">별도 문서 사건으로 분석 (현재 물건과 분리)</button>`}
+          : (itemMissing
+            ? `<button type="button" class="v2-btn" data-doc-apply="item-confirmed" disabled>물건번호 직접 확인 후 현재 물건에 반영</button><button type="button" class="v2-secondary-btn" data-doc-apply="separate">별도 문서 사건으로 분석 (현재 물건과 분리)</button>`
+            : `<button type="button" class="v2-btn" data-doc-apply="separate">별도 문서 사건으로 분석 (현재 물건과 분리)</button>`)}
         <button type="button" class="v2-secondary-btn" data-doc-cancel>취소</button>
       </div>
     `;
@@ -247,11 +255,15 @@
   function confirmApply(button) {
     if (!state.pending) return;
     const mode = button?.dataset?.docApply || 'separate';
-    const matched = mode === 'matched' && state.relation?.relation === 'matched';
+    const relation = state.relation?.relation;
+    const itemConfirmChecked = Boolean(document.querySelector('#v2DocReview [data-doc-item-confirm]')?.checked);
+    const matched = (mode === 'matched' && relation === 'matched')
+      || (mode === 'item-confirmed' && relation === 'item_missing' && itemConfirmChecked);
     if (button) button.disabled = true;
     const applied = window.__auctionV2?.applyDocumentResult?.(state.pending, {
       analyze: true,
       relationConfirmed: matched,
+      itemConfirmed: matched && relation === 'item_missing',
       forceSeparate: !matched,
     });
     if (!applied) {
@@ -378,6 +390,11 @@
         updateReview();
         setStatus('문서 반영을 취소했습니다. 현재 물건은 그대로 유지됩니다.', 'info');
       }
+    });
+    el.addEventListener('change', (event) => {
+      if (!event.target.closest?.('[data-doc-item-confirm]')) return;
+      const confirmBtn = el.querySelector('[data-doc-apply="item-confirmed"]');
+      if (confirmBtn) confirmBtn.disabled = !event.target.checked;
     });
 
     if (drop) {

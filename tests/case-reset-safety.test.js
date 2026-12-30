@@ -62,7 +62,7 @@ requireIncludes("const BID_PLAN_STORAGE_PREFIX = 'auction-note:v2.2:bid-plan:'",
 requireIncludes("const SPEC_DRAFT_STORAGE_PREFIX = 'auction-note:v2:spec-extraction:'", 'spec draft storage prefix');
 requireIncludes('function currentCaseBidPlanKeys(identity)', 'current case bid plan key candidates');
 requireIncludes('function currentCaseKey(identity = currentCaseIdentity())', 'currentCaseKey function');
-requireIncludes('function identityFromSearchForm()', 'form-based identity function');
+requireIncludes('function identityFromSearchForm(', 'form-based identity function');
 requireIncludes('function resetCaseRuntimeState(s)', 'resetCaseRuntimeState function');
 requireIncludes('function clearTransientCaseData()', 'clearTransientCaseData function');
 requireIncludes('function clearAnalysisDerivedData()', 'clearAnalysisDerivedData function');
@@ -88,11 +88,11 @@ requireIncludes('currentCaseBidPlanKeys(identity).forEach((bidKey) => localStora
 requireIncludes('event.preventDefault();\n    event.stopPropagation();\n    resetCurrentCaseState();', 'single reset click handling');
 requireIncludes('저장 후보·외부검증 메모·실거래가 결과는 유지합니다.', 'reset preservation copy');
 requireIncludes('if (notice.dataset.caseResetSignature === identity.key) return;', 'stable Step 2 reset button');
-requireIncludes('function prepareForSearchCase()', 'pre-fetch case preparation function');
+requireIncludes('function prepareForSearchCase(', 'pre-fetch case preparation function');
 requireIncludes("event.target.closest('#btnFetchV2')", 'fetch button pre-clear hook');
 requireIncludes('window.__auctionCaseScope = {', 'case scope public bridge');
 requireIncludes('setInterval(() => {\n    syncCurrentCase();\n    renderCaseScopeNotice();\n  }, 250)', 'case switch watcher interval');
-requirePattern(/if \(s\.__coreCaseResetActiveKey === identity\.key\) return false;/, 'same-case no-op guard');
+requirePattern(/if \(s\.__coreCaseResetActiveKey === identity\.key\) \{\s*if \(s\.__caseDataKey === identity\.key && !s\.__caseDataIsSample\) return false;/s, 'same-case no-op guard');
 requirePattern(/s\.__coreCaseResetActiveKey = identity\.key;\s*applyCaseState\(identity\);/s, 'case switch apply flow');
 
 const analysisSessionBlock = content.match(/const ANALYSIS_SESSION_KEYS = \[(.*?)\];/s)?.[1] || '';

@@ -102,7 +102,7 @@ async function main() {
       raw: registryPdf.data.raw,
       manual: {
         malso: { date: registryPdf.data.raw.rights[0]['접수일자'], type: registryPdf.data.raw.rights[0]['권리종류'], holder: registryPdf.data.raw.rights[0]['권리자'], amount: String(registryPdf.data.raw.rights[0]['채권금액']) },
-        tenants: [{ name: '김예슬', moveIn: registryPdf.data.raw.tenants[0]['전입신고일자'], fixed: registryPdf.data.raw.tenants[0]['확정일자'], deposit: String(registryPdf.data.raw.tenants[0]['보증금']) }],
+        tenants: [{ name: '김예슬', moveIn: registryPdf.data.raw.tenants[0]['전입신고일자'], fixed: registryPdf.data.raw.tenants[0]['확정일자'], deposit: String(registryPdf.data.raw.tenants[0]['보증금']), dividendClaim: '있음', claimDeadlineMet: '충족' }],
         specials: [],
       },
       region: 'seoul',
@@ -121,7 +121,7 @@ async function main() {
       raw: analyzeRaw,
       manual: {
         malso: { date: '2015.06.01', type: '근저당권', holder: 'OO은행', amount: '100000000' },
-        tenants: [{ name: '김예슬', moveIn: '2022.02.25', fixed: '2022.02.03', deposit: '70000000' }],
+        tenants: [{ name: '김예슬', moveIn: '2022.02.25', fixed: '2022.02.03', deposit: '70000000', dividendClaim: '있음', claimDeadlineMet: '충족' }],
         specials: [],
       },
       region: 'seoul',

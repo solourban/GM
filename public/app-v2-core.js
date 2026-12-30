@@ -31,7 +31,7 @@
     reportAt: '',
     manual: {
       malso: { date: '', type: '근저당권', holder: '', amount: '' },
-      tenants: [{ name: '', moveIn: '', fixed: '', deposit: '' }],
+      tenants: [{ name: '', moveIn: '', fixed: '', deposit: '', dividendClaim: '', claimDate: '', claimDeadlineMet: '', daehangDate: '' }],
       specials: [],
       specReview: { occupants: [], specialRights: [], takeoverNotes: [] },
       confirmations: { officialDocs: false, tenants: false, specials: false },
@@ -684,6 +684,8 @@
       window.__auctionSample.load(explicitItemNo || clean(state.selectedItemNo) || '1');
       return;
     }
+    // 실제 사건 조회를 시작하기 전에 이전 사건(샘플 포함)의 입력값을 먼저 비운다.
+    window.__auctionCaseScope?.prepareForSearchCase?.(explicitItemNo);
     const error = validateSearch();
     if (error) {
       setFormMessage(error, 'error');
@@ -732,6 +734,8 @@
       state.step2Visible = false;
       state.report = null;
       state.analyzeError = '';
+      // 새 물건(법원+사건번호+물건번호)으로 전환됐으면 여기서 동기적으로 완전 초기화 후 저장값만 복원한다.
+      window.__auctionCaseScope?.onRawReplaced?.();
       if (data.raw?.itemSelectionRequired) setFormMessage(`다물건 사건입니다. 물건 ${data.raw.itemCount}개 중 조회할 물건번호를 선택해 주세요.`, 'warn');
       else if (data.raw?.itemNotFound) setFormMessage(`요청한 물건번호 ${itemNo}번을 이 사건에서 찾지 못했습니다. 아래 물건 목록에서 다시 선택해 주세요.`, 'error');
       else if (data.raw?.itemCount > 1) setFormMessage(`물건번호 ${state.selectedItemNo}번 / 전체 ${data.raw.itemCount}개 물건을 조회했습니다.`, 'info');
@@ -1144,7 +1148,7 @@
   }
 
   function renderTenant(tenant, index) {
-    return `<div class="v2-repeat-card"><div class="v2-repeat-head"><b>임차인 ${index + 1}</b>${state.manual.tenants.length > 1 ? `<button class="v2-danger-btn" data-action="remove-tenant" data-index="${index}">삭제</button>` : ''}</div><div class="v2-input-grid">${input(`tenants.${index}.name`, '임차인명', '예: 김OO')}${input(`tenants.${index}.moveIn`, '전입일', '예: 2023.01.15')}${input(`tenants.${index}.fixed`, '확정일자', '예: 2023.01.16')}${input(`tenants.${index}.deposit`, '보증금', '예: 50,000,000')}</div></div>`;
+    return `<div class="v2-repeat-card" data-tenant-card><div class="v2-repeat-head"><b>임차인 ${index + 1}</b>${state.manual.tenants.length > 1 ? `<button class="v2-danger-btn" data-action="remove-tenant" data-index="${index}">삭제</button>` : ''}</div><div class="v2-input-grid">${input(`tenants.${index}.name`, '임차인명', '예: 김OO')}${input(`tenants.${index}.moveIn`, '전입일', '예: 2023.01.15')}${input(`tenants.${index}.fixed`, '확정일자', '예: 2023.01.16')}${input(`tenants.${index}.deposit`, '보증금', '예: 50,000,000')}${select(`tenants.${index}.dividendClaim`, '배당요구 여부', ['미확인','있음','없음'])}${input(`tenants.${index}.claimDate`, '배당요구일', '예: 2024.04.10')}${select(`tenants.${index}.claimDeadlineMet`, '배당요구종기 충족 여부', ['미확인','충족','미충족'])}${input(`tenants.${index}.daehangDate`, '대항력 발생일', '비우면 전입일 기준 (미확인 가능)')}</div></div>`;
   }
 
   function renderSpecial(special, index) {
@@ -1179,7 +1183,7 @@
   }
 
   function hasManualInput() {
-    return hasValue(state.manual.malso, ['date','holder','amount']) || state.manual.tenants.some((t) => hasValue(t, ['name','moveIn','fixed','deposit'])) || state.manual.specials.some((s) => hasValue(s, ['holder','date','amount']));
+    return hasValue(state.manual.malso, ['date','holder','amount']) || state.manual.tenants.some((t) => hasValue(t, ['name','moveIn','fixed','deposit','dividendClaim','claimDate','claimDeadlineMet','daehangDate'])) || state.manual.specials.some((s) => hasValue(s, ['holder','date','amount']));
   }
 
   function canAnalyze() {
@@ -1259,7 +1263,7 @@
         <div class="v2-input-grid">${renderRegionSelect()}${input('malso.date','접수일자','예: 2020.05.01')}${select('malso.type','권리종류',['근저당권','저당권','압류','가압류','담보가등기','전세권','기타'])}${input('malso.holder','권리자','예: OO은행')}${input('malso.amount','채권금액','예: 120,000,000')}</div>
       </div>
       <div class="v2-step-section">
-        ${renderStepSectionHead('2. 임차인', '매각물건명세서의 점유자, 전입일, 확정일자, 보증금을 입력합니다.', tenantCount > 0, '<button class="v2-small-btn" data-action="add-tenant">임차인 추가</button>')}
+        ${renderStepSectionHead('2. 임차인', '매각물건명세서의 점유자·전입일·확정일자·보증금과 배당요구 여부(있음/없음/미확인)·배당요구일·종기 충족 여부·대항력 발생일을 입력합니다. 배당요구 여부가 미확인이면 인수금액을 0원으로 확정하지 않습니다.', tenantCount > 0, '<button class="v2-small-btn" data-action="add-tenant">임차인 추가</button>')}
         ${state.manual.tenants.map(renderTenant).join('')}
       </div>
       <div class="v2-step-section v2-step2-optional">
@@ -1293,8 +1297,8 @@
 
   function normalizeManual() {
     state.manual.malso = { date: clean(state.manual.malso.date), type: clean(state.manual.malso.type) || '근저당권', holder: clean(state.manual.malso.holder), amount: clean(state.manual.malso.amount) };
-    state.manual.tenants = state.manual.tenants.map((t) => ({ name: clean(t.name), moveIn: clean(t.moveIn), fixed: clean(t.fixed), deposit: clean(t.deposit) }));
-    if (!state.manual.tenants.length) state.manual.tenants = [{ name:'', moveIn:'', fixed:'', deposit:'' }];
+    state.manual.tenants = state.manual.tenants.map((t) => ({ name: clean(t.name), moveIn: clean(t.moveIn), fixed: clean(t.fixed), deposit: clean(t.deposit), dividendClaim: clean(t.dividendClaim), claimDate: clean(t.claimDate), claimDeadlineMet: clean(t.claimDeadlineMet), daehangDate: clean(t.daehangDate) }));
+    if (!state.manual.tenants.length) state.manual.tenants = [{ name:'', moveIn:'', fixed:'', deposit:'', dividendClaim:'', claimDate:'', claimDeadlineMet:'', daehangDate:'' }];
     state.manual.specials = state.manual.specials.map((s) => ({ type: clean(s.type) || '유치권', holder: clean(s.holder), date: clean(s.date), amount: clean(s.amount) }));
     const review = state.manual.specReview && typeof state.manual.specReview === 'object' ? state.manual.specReview : {};
     state.manual.specReview = {
@@ -1392,13 +1396,17 @@
     const tenants = Array.isArray(r.tenants) ? r.tenants : [];
     const rights = Array.isArray(r.rights) ? r.rights : [];
     const inherited = Number(r.inherited?.total || 0);
-    const inheritedText = confirmed ? won(inherited) : (inherited > 0 ? `${won(inherited)} (입력 기준 · 미확인 항목 있음)` : '미확인');
+    const inheritedUnclear = r.inherited?.status === 'unclear' || r.inherited?.unclear === true || tenants.some((t) => t?.dividendUnclear || t?.inheritanceStatus === 'unclear');
+    const inheritedText = inheritedUnclear
+      ? `미확인/인수 가능성 확인 필요${inherited > 0 ? ` (인수 가능성 ${won(inherited)})` : ''}`
+      : (confirmed ? won(inherited) : (inherited > 0 ? `${won(inherited)} (입력 기준 · 미확인 항목 있음)` : '미확인'));
     const rightsCount = Array.isArray(r.rights) ? r.rights.length : 0;
     const rightsLabel = rightsCount ? `${rightsCount}건` : '미확인 (입력 없음)';
     const rightsUnconfirmedNote = rightsCount ? '' : '<p class="v2-note" style="color:#9a6700;">등기부 권리 목록은 자동 조회되지 않습니다. 권리를 입력하지 않아 0건으로 표시하는 것이 아니라 <b>권리 없음으로 단정할 수 없는 상태(미확인)</b>입니다.</p>';
     const items = [];
     if (!confirmed) items.push(`미확인 항목(${unconfirmedLabels.join(', ') || '확인 정보 없음'})이 있어 위험도·권리클린·인수금액을 확정하지 않고 판단을 보류했습니다.`);
     if (r.priceAssumed) items.push('최저가·감정가를 확인하지 못해 배당 시뮬레이션 기준금액을 가정치(1억 원)로 계산했습니다. 실제 금액 확인이 필요하고, 이전 물건의 금액은 사용하지 않았습니다.');
+    if (inheritedUnclear) items.push('임차인 배당요구 여부·배당요구종기 충족·대항력이 미확인이라 인수금액을 0원으로 확정하지 않았습니다(미확인/인수 가능성 확인 필요).');
     items.push(`입력 임차인 ${tenants.length}명 기준으로 대항력 여부를 1차 판단했습니다.`);
     if (confirmed) items.push(inherited > 0 ? `인수 가능 금액이 ${inherited.toLocaleString('ko-KR')}원으로 계산되었습니다.` : '확인 완료된 입력값 기준으로 인수금액은 0원입니다.');
     else items.push(inherited > 0 ? `입력 기준 인수 추정액은 ${inherited.toLocaleString('ko-KR')}원이지만 미확인 항목이 있어 확정 금액이 아닙니다.` : '미확인 항목이 남아 있어 인수금액을 0원으로 확정하지 않았습니다(미확인).');
@@ -1413,8 +1421,14 @@
 
   function renderTenantDetails(tenants) {
     if (!tenants.length) return '';
-    const mobile = `<div class="v2-analysis-mobile-list" aria-label="임차인별 판단 카드">${tenants.map((t, index) => `<article class="v2-analysis-mobile-card"><div class="v2-analysis-mobile-head"><h5>${esc(t.name || `임차인 ${index + 1}`)}</h5><span class="v2-pill ${tenantStatusClass(t.daehang)}">${esc(t.daehang || '확인필요')}</span></div><div class="v2-analysis-mobile-grid">${analysisMobileField('전입일', t.moveIn)}${analysisMobileField('확정일자', t.fixed)}${analysisMobileField('보증금', won(t.deposit))}${analysisMobileField('인수 가능액', won(tenantUnpaid(t)))}</div>${analysisMobileReason(t.reason)}</article>`).join('')}</div>`;
-    return `<h4 class="v2-detail-title">임차인별 판단 근거</h4>${mobile}<div class="v2-detail-table-wrap v2-analysis-detail-table-wrap"><table class="v2-detail-table"><thead><tr><th>임차인</th><th>전입일</th><th>확정일자</th><th>보증금</th><th>대항력</th><th>인수 가능액</th><th>판단 사유</th></tr></thead><tbody>${tenants.map((t) => `<tr><td>${esc(t.name || '임차인')}</td><td>${esc(t.moveIn || '-')}</td><td>${esc(t.fixed || '-')}</td><td>${won(t.deposit)}</td><td><span class="v2-pill ${tenantStatusClass(t.daehang)}">${esc(t.daehang || '확인필요')}</span></td><td>${won(tenantUnpaid(t))}</td><td>${esc(t.reason || '-')}</td></tr>`).join('')}</tbody></table></div>`;
+    const dividendLabel = (t) => {
+      const claim = clean(t.dividendClaim) || '미확인';
+      const status = clean(t.dividendStatus);
+      const met = clean(t.claimDeadlineMet) || '미확인';
+      return `배당요구 ${claim}${status && status !== claim ? `(${status})` : ''} · 종기 ${met}`;
+    };
+    const mobile = `<div class="v2-analysis-mobile-list" aria-label="임차인별 판단 카드">${tenants.map((t, index) => `<article class="v2-analysis-mobile-card"><div class="v2-analysis-mobile-head"><h5>${esc(t.name || `임차인 ${index + 1}`)}</h5><span class="v2-pill ${tenantStatusClass(t.daehang)}">${esc(t.daehang || '확인필요')}</span></div><div class="v2-analysis-mobile-grid">${analysisMobileField('전입일', t.moveIn)}${analysisMobileField('확정일자', t.fixed)}${analysisMobileField('보증금', won(t.deposit))}${analysisMobileField('인수 가능액', won(tenantUnpaid(t)))}${analysisMobileField('배당요구', `${clean(t.dividendClaim) || '미확인'} · 종기 ${clean(t.claimDeadlineMet) || '미확인'}`)}${analysisMobileField('배당요구일', t.claimDate)}${analysisMobileField('대항력 발생일', t.daehangDate || t.moveIn)}</div>${analysisMobileReason(t.reason)}</article>`).join('')}</div>`;
+    return `<h4 class="v2-detail-title">임차인별 판단 근거</h4>${mobile}<div class="v2-detail-table-wrap v2-analysis-detail-table-wrap"><table class="v2-detail-table"><thead><tr><th>임차인</th><th>전입일</th><th>확정일자</th><th>보증금</th><th>배당요구</th><th>대항력</th><th>인수 가능액</th><th>판단 사유</th></tr></thead><tbody>${tenants.map((t) => `<tr><td>${esc(t.name || '임차인')}</td><td>${esc(t.moveIn || '-')}</td><td>${esc(t.fixed || '-')}</td><td>${won(t.deposit)}</td><td>${esc(dividendLabel(t))}</td><td><span class="v2-pill ${tenantStatusClass(t.daehang)}">${esc(t.daehang || '확인필요')}</span></td><td>${won(tenantUnpaid(t))}</td><td>${esc(t.reason || '-')}</td></tr>`).join('')}</tbody></table></div>`;
   }
 
   function renderRightDetails(rights) {
@@ -1536,7 +1550,7 @@
         document.querySelector('.hero')?.scrollIntoView({ behavior:'smooth', block:'start' });
         return;
       }
-      if (action === 'add-tenant') state.manual.tenants.push({ name:'', moveIn:'', fixed:'', deposit:'' });
+      if (action === 'add-tenant') state.manual.tenants.push({ name:'', moveIn:'', fixed:'', deposit:'', dividendClaim:'', claimDate:'', claimDeadlineMet:'', daehangDate:'' });
       if (action === 'remove-tenant' && state.manual.tenants.length > 1) state.manual.tenants.splice(Number(btn.dataset.index), 1);
       if (action === 'add-special') state.manual.specials.push({ type:'유치권', holder:'', date:'', amount:'' });
       if (action === 'remove-special') state.manual.specials.splice(Number(btn.dataset.index), 1);
@@ -1650,8 +1664,12 @@
         moveIn: toInputDate(t?.['전입신고일자'] || t?.['전입일'] || t?.['전입'] || t?.moveIn),
         fixed: toInputDate(t?.['확정일자'] || t?.fixed),
         deposit: formatManualAmount(t?.['보증금'] || t?.['임차보증금'] || t?.deposit),
+        dividendClaim: clean(t?.['배당요구여부'] || t?.['배당요구'] || t?.dividendClaim),
+        claimDate: toInputDate(t?.['배당요구일'] || t?.['배당요구일자'] || t?.claimDate),
+        claimDeadlineMet: clean(t?.['배당요구종기충족'] || t?.claimDeadlineMet),
+        daehangDate: toInputDate(t?.['대항력발생일'] || t?.daehangDate),
       }))
-      .filter((t) => hasValue(t, ['name', 'moveIn', 'fixed', 'deposit']));
+      .filter((t) => hasValue(t, ['name', 'moveIn', 'fixed', 'deposit', 'dividendClaim', 'claimDate', 'claimDeadlineMet', 'daehangDate']));
   }
 
   function prefillManualFromDocument(raw, { onlyEmpty = true } = {}) {
@@ -1667,7 +1685,7 @@
     }
     const parsedTenants = rawTenantsForManual(raw);
     if (parsedTenants.length) {
-      const tenantsEmpty = !state.manual.tenants.some((t) => hasValue(t, ['name', 'moveIn', 'fixed', 'deposit']));
+      const tenantsEmpty = !state.manual.tenants.some((t) => hasValue(t, ['name', 'moveIn', 'fixed', 'deposit', 'dividendClaim', 'claimDate', 'claimDeadlineMet', 'daehangDate']));
       if (!onlyEmpty || tenantsEmpty) state.manual.tenants = parsedTenants;
     }
   }
@@ -1694,15 +1712,16 @@
   function resetManualForDocument() {
     state.manual = {
       malso: { date: '', type: '근저당권', holder: '', amount: '' },
-      tenants: [{ name: '', moveIn: '', fixed: '', deposit: '' }],
+      tenants: [{ name: '', moveIn: '', fixed: '', deposit: '', dividendClaim: '', claimDate: '', claimDeadlineMet: '', daehangDate: '' }],
       specials: [],
       specReview: { occupants: [], specialRights: [], takeoverNotes: [] },
       confirmations: { officialDocs: false, tenants: false, specials: false },
     };
   }
 
-  // 문서에서 추출한 법원·사건번호와 현재 물건의 식별 정보를 비교한다.
-  // 일치(둘 다 있고 법원·사건번호가 같음)일 때만 현재 물건에 추출값을 반영할 수 있다.
+  // 문서에서 추출한 법원·사건번호·물건번호와 현재 물건의 식별 정보를 비교한다.
+  // 일치(법원·사건번호·물건번호가 모두 있고 같음)일 때만 현재 물건에 자동 연결할 수 있다.
+  // 물건번호가 문서에 누락됐거나 현재 물건과 다르면 자동 연결하지 않는다.
   function documentRelation(payload) {
     const parsedRaw = payload?.raw && typeof payload.raw === 'object' ? payload.raw : {};
     const meta = payload?.document && typeof payload.document === 'object' ? payload.document : {};
@@ -1711,20 +1730,41 @@
     const docIdentity = scope?.fromSource?.({
       court: parsedRaw.court || docBasic['법원'] || meta.court || '',
       caseNo: parsedRaw.caseNo || docBasic['사건번호'] || meta.caseNo || '',
-      itemNo: parsedRaw.selectedItemNo || docBasic['물건번호'] || meta.itemNo || '',
-    }) || { court: clean(parsedRaw.court || meta.court || ''), caseNo: clean(parsedRaw.caseNo || meta.caseNo || ''), itemNo: '' };
+      itemNo: meta.itemNo || docBasic['물건번호'] || parsedRaw.selectedItemNo || parsedRaw.mokmulSer || parsedRaw.maemulSer || '',
+    }) || { court: clean(parsedRaw.court || meta.court || ''), caseNo: clean(parsedRaw.caseNo || meta.caseNo || ''), itemNo: '', key: '' };
     const current = scope?.fromState?.(state) || { court: clean(state.raw?.court || ''), caseNo: clean(state.raw?.caseNo || ''), itemNo: clean(state.raw?.selectedItemNo || ''), key: '' };
     const hasDocIdentity = Boolean(docIdentity.court && docIdentity.caseNo);
     const hasCurrent = Boolean(current.court && current.caseNo);
     const currentIsSample = state.raw?.sample === true || Boolean(scope?.isSample?.(state.raw));
+    const docItemNo = clean(docIdentity.itemNo).replace(/[^0-9]/g, '');
+    const currentItemNo = clean(current.itemNo).replace(/[^0-9]/g, '');
     let relation = 'no_identity';
     if (hasDocIdentity && hasCurrent) {
-      relation = (docIdentity.court === current.court && docIdentity.caseNo === current.caseNo) ? 'matched' : 'mismatch';
+      if (docIdentity.court !== current.court || docIdentity.caseNo !== current.caseNo) {
+        relation = 'mismatch';
+      } else if (!docItemNo || !currentItemNo) {
+        relation = 'item_missing';
+      } else if (docItemNo !== currentItemNo) {
+        relation = 'item_mismatch';
+      } else {
+        relation = 'matched';
+      }
     } else if (hasDocIdentity) {
       relation = 'no_current';
     }
     if (relation === 'matched' && currentIsSample) relation = 'current_is_sample';
-    return { relation, docIdentity, current, currentIsSample, hasDocIdentity, hasCurrent };
+    if (relation === 'item_missing' && currentIsSample) relation = 'current_is_sample';
+    return { relation, docIdentity, current, currentIsSample, hasDocIdentity, hasCurrent, docItemNo, currentItemNo };
+  }
+
+  function documentApplyPolicy(relation, options = {}) {
+    const manualItemConfirmed = relation.relation === 'item_missing'
+      && options.itemConfirmed === true
+      && !relation.docItemNo && Boolean(relation.currentItemNo);
+    const applyToCurrent = (relation.relation === 'matched' || manualItemConfirmed)
+      && options.relationConfirmed === true
+      && options.forceSeparate !== true;
+    return { manualItemConfirmed, applyToCurrent };
   }
 
   function applyDocumentResult(payload, options = {}) {
@@ -1733,9 +1773,10 @@
     const extraction = payload.extraction && typeof payload.extraction === 'object' ? payload.extraction : {};
     const meta = payload.document && typeof payload.document === 'object' ? payload.document : {};
     const relation = documentRelation(payload);
-    // 현재 물건에 반영하는 경우는 '일치'로 확인되고 사용자가 명시적으로 반영을 선택한 경우뿐이다.
-    // 식별 정보가 없거나 다른 사건·샘플이면 현재 물건의 금액·입력값·권리정보를 절대 재사용하지 않고 별도 문서 사건으로 분리한다.
-    const applyToCurrent = relation.relation === 'matched' && options.relationConfirmed === true && options.forceSeparate !== true;
+    // 현재 물건에 반영하는 경우는 (1) 법원·사건번호·물건번호가 모두 일치하고 사용자가 명시적으로 반영을 선택했거나,
+    // (2) 문서에 물건번호가 누락된 경우에 한해 사용자가 '물건번호 직접 확인' 체크를 한 경우뿐이다.
+    // 물건번호 불일치·다른 사건·샘플이면 현재 물건의 금액·입력값·권리정보를 절대 재사용하지 않고 별도 문서 사건으로 분리한다.
+    const { applyToCurrent } = documentApplyPolicy(relation, options);
 
     if (!applyToCurrent) {
       const stamp = new Date();
@@ -1747,6 +1788,7 @@
         source: parsedRaw.source || extraction.source || 'document',
         status: 'ok',
         sample: false,
+        documentSeparated: true,
         caseNo: fallbackCaseNo,
         court: fallbackCourt,
         selectedItemNo: docItemNo,
@@ -1809,6 +1851,15 @@
       }, 60);
     }
     return true;
+  }
+
+  // 단위 테스트용 순수 정책 확인 훅(화면 동작에는 관여하지 않는다).
+  if (typeof window !== 'undefined') {
+    window.__auctionDocumentPolicyTest = {
+      setCurrentRaw(raw) { state.raw = raw; },
+      relation(payload) { return documentRelation(payload); },
+      policy(relation, options) { return documentApplyPolicy(relation, options); },
+    };
   }
 
   function boot() {

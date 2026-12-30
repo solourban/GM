@@ -48,6 +48,9 @@
 
   function renderInheritedItems(report) {
     const items = Array.isArray(report?.inherited?.items) ? report.inherited.items : [];
+    const unclearNote = (report?.inherited?.status === 'unclear' || report?.inherited?.unclear === true)
+      ? '<p class="v2-note" style="color:#9a6700;">임차인 배당요구·종기 충족·대항력이 불명확해 인수금액을 0원으로 확정하지 않았습니다 — 미확인/인수 가능성 확인 필요.</p>'
+      : '';
     if (!items.length) {
       if (report?.confirmation?.confirmed !== true) {
         const list = Array.isArray(report?.confirmation?.unconfirmed) ? report.confirmation.unconfirmed.join(', ') : '공식 서류, 임차인, 특수권리';
@@ -57,6 +60,7 @@
     }
 
     return `
+      ${unclearNote}
       <div class="v2-detail-table-wrap">
         <table class="v2-detail-table">
           <thead>
@@ -100,15 +104,20 @@
             <tr><th>임차인</th><th>보증금</th><th>추정 배당액</th><th>인수 추정액</th><th>계산식</th></tr>
           </thead>
           <tbody>
-            ${rows.map(({ tenant, deposit, paid, unpaid }) => `
+            ${rows.map(({ tenant, deposit, paid, unpaid }) => {
+              const dividend = clean(tenant.dividendClaim) || '미확인';
+              const statusNote = tenant.dividendStatus === '없음'
+                ? '배당요구 없음 → 전액 인수'
+                : ((tenant.dividendStatus === '불명확' || tenant.dividendUnclear) ? '미확인/인수 가능성 확인 필요' : '');
+              return `
               <tr>
                 <td>${esc(tenant.name || '임차인')}</td>
                 <td>${formatWon(deposit)}</td>
                 <td>${formatWon(paid)}</td>
                 <td>${formatWon(unpaid)}</td>
-                <td>${formatWon(deposit)} - ${formatWon(paid)} = ${formatWon(unpaid)}</td>
-              </tr>
-            `).join('')}
+                <td>${formatWon(deposit)} - ${formatWon(paid)} = ${formatWon(unpaid)}${statusNote ? ` (${esc(statusNote)} · 배당요구 ${esc(dividend)})` : ''}</td>
+              </tr>`;
+            }).join('')}
           </tbody>
         </table>
       </div>
@@ -123,9 +132,12 @@
       <div class="v2-analysis-block">
         <h4>배당순위 해석</h4>
         <ul class="v2-analysis-list">
-          ${rows.map(({ tenant }) => `
-            <li>${esc(tenant.name || '임차인')}은 전입일(${esc(tenant.moveIn || '-')})이 말소기준권리(${esc(report?.malso?.date || '-')})보다 빨라 대항력 있는 임차인으로 추정됩니다.</li>
-          `).join('')}
+          ${rows.map(({ tenant }) => {
+            const extra = tenant.dividendStatus === '없음'
+              ? ' 다만 배당요구가 없어(또는 종기 미충족) 배당으로 소멸하지 않고 보증금 전액이 인수로 남습니다.'
+              : ((tenant.dividendStatus === '불명확' || tenant.dividendUnclear) ? ' 배당요구·종기 충족·대항력이 불명확해 인수금액을 0원으로 확정하지 않았습니다(미확인/인수 가능성 확인 필요).' : '');
+            return `<li>${esc(tenant.name || '임차인')}은 전입일(${esc(tenant.moveIn || '-')})이 말소기준권리(${esc(report?.malso?.date || '-')})보다 빨라 대항력 있는 임차인으로 추정됩니다.${esc(extra)}</li>`;
+          }).join('')}
           <li>확정일자와 전입일이 선순위 권리보다 앞서는 경우, 배당 시뮬레이션에서 임차인 우선변제 항목이 먼저 반영될 수 있습니다.</li>
           <li>이 계산은 최저가 기준 단순 추정이며, 실제 배당표·집행비용·조세채권·임금채권 등 선순위 항목에 따라 달라질 수 있습니다.</li>
         </ul>
@@ -159,7 +171,10 @@
     const surplus = Number(report?.baedang?.surplus || 0);
     const inheritedTotal = Number(report?.inherited?.total || 0);
     const confirmed = report?.confirmation?.confirmed === true;
-    const inheritedDisplay = confirmed ? formatWon(inheritedTotal) : (inheritedTotal > 0 ? `${formatWon(inheritedTotal)} (입력 기준)` : '미확인');
+    const inheritedUnclear = report?.inherited?.status === 'unclear' || report?.inherited?.unclear === true;
+    const inheritedDisplay = inheritedUnclear
+      ? `미확인/인수 가능성 확인 필요${inheritedTotal > 0 ? ` (${formatWon(inheritedTotal)} 가능)` : ''}`
+      : (confirmed ? formatWon(inheritedTotal) : (inheritedTotal > 0 ? `${formatWon(inheritedTotal)} (입력 기준)` : '미확인'));
 
     const html = `
       <span class="v2-badge">계산 근거</span>

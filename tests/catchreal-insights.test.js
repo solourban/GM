@@ -345,8 +345,8 @@ assert.strictEqual(g(-5_000_000).label, '적자');
 assert.strictEqual(g(10_000_000, { available: false }), null);
 assert.strictEqual(depositSnap.profitGrade !== null, true, '예상 매도가 있으면 등급 계산');
 assert.strictEqual(depositSnap.incomeTaxRate, 70, '주택 6개월 보유는 소득세법 제104조 단기세율 70%');
-assert(depositSnap.afterTaxProfit > 17_000_000, '주택 단기 70% 세율 반영 후 순수익');
-assert.strictEqual(depositSnap.profitGrade.label, '양호');
+assert.strictEqual(depositSnap.afterTaxProfit, 9975398, '주택 단기 70% 세율 반영 후 순수익(보유이자 필요경비 불산입)');
+assert.strictEqual(depositSnap.profitGrade.label, '애매');
 const noSaleSnap = bidApi.computePlan({ ...basePlan, expectedSalePrice: '' }, report);
 assert.strictEqual(noSaleSnap.profitGrade, null, '예상 매도가 없으면 등급 없음');
 // 소액 손실 시나리오 → 적자 배지

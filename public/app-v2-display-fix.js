@@ -233,7 +233,9 @@
     const inheritedItems = Array.isArray(report.inherited?.items) ? report.inherited.items.length : 0;
     const level = report.risk?.level || 'ok';
     const confirmed = isConfirmed(report);
-    const inheritedText = confirmed ? money(inheritedTotal) : (inheritedTotal > 0 ? `${money(inheritedTotal)} (입력 기준)` : '미확인');
+    const inheritedText = report?.inherited?.status === 'unclear'
+      ? (inheritedTotal > 0 ? `미확인/인수 가능성 확인 필요 (${money(inheritedTotal)} 가능)` : '미확인/인수 가능성 확인 필요')
+      : (confirmed ? money(inheritedTotal) : (inheritedTotal > 0 ? `${money(inheritedTotal)} (입력 기준)` : '미확인'));
     const practicalText = confirmed ? money(practicalBurden) : (inheritedTotal > 0 ? money(practicalBurden) : '미확인');
     const decision = decisionMessage(report, inheritedTotal, minBid);
 

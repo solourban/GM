@@ -142,7 +142,7 @@ run('analyzeCase는 말소기준권리 설정일의 시행령을 자동 적용�
   const report = analyzeCase({
     basic: baseBasic(),
     rights: [{ date: '2015-06-01', type: '근저당권', holder: 'OO은행', amount: '100000000', _userMalso: true }],
-    tenants: [{ name: '김예슬', moveIn: '2022-02-25', fixed: '2022-02-03', deposit: '80000000' }],
+    tenants: [{ name: '김예슬', moveIn: '2022-02-25', fixed: '2022-02-03', deposit: '80000000', dividendClaim: '있음', claimDeadlineMet: '충족' }],
   }, 'seoul');
 
   assert.strictEqual(report.smallTenantCriteria.effectiveFrom, '2014-01-01');
@@ -160,7 +160,7 @@ run('같은 보증금이라도 2023년 설정일은 최신 표(5,500만 원)를 
   const report = analyzeCase({
     basic: baseBasic(),
     rights: [{ date: '2023-05-01', type: '근저당권', holder: 'OO은행', amount: '100000000', _userMalso: true }],
-    tenants: [{ name: '김예슬', moveIn: '2023-06-01', fixed: '2023-06-02', deposit: '80000000' }],
+    tenants: [{ name: '김예슬', moveIn: '2023-06-01', fixed: '2023-06-02', deposit: '80000000', dividendClaim: '있음', claimDeadlineMet: '충족' }],
   }, 'seoul');
 
   assert.strictEqual(report.smallTenantCriteria.effectiveFrom, '2023-02-21');
@@ -172,7 +172,7 @@ run('과거 설정일 물건에서 신규 기준표라면 과다 계산되던 �
   const report = analyzeCase({
     basic: baseBasic(),
     rights: [{ date: '2015-06-01', type: '근저당권', holder: 'OO은행', amount: '100000000', _userMalso: true }],
-    tenants: [{ name: '김예슬', moveIn: '2022-02-25', fixed: '2022-02-03', deposit: '100000000' }],
+    tenants: [{ name: '김예슬', moveIn: '2022-02-25', fixed: '2022-02-03', deposit: '100000000', dividendClaim: '있음', claimDeadlineMet: '충족' }],
   }, 'seoul');
 
   assert.strictEqual(report.smallTenantCriteria.depositLimit, 95_000_000);
@@ -184,7 +184,7 @@ run('지역별 과거 표와 설정일이 없는 폴백을 analyzeCase 결과에
   const other = analyzeCase({
     basic: baseBasic(),
     rights: [{ date: '2015-06-01', type: '근저당권', holder: 'OO은행', amount: '100000000', _userMalso: true }],
-    tenants: [{ name: '김예슬', moveIn: '2022-02-25', fixed: '2022-02-03', deposit: '40000000' }],
+    tenants: [{ name: '김예슬', moveIn: '2022-02-25', fixed: '2022-02-03', deposit: '40000000', dividendClaim: '있음', claimDeadlineMet: '충족' }],
   }, 'other');
   assert.strictEqual(other.smallTenantCriteria.effectiveFrom, '2014-01-01');
   assert.strictEqual(other.smallTenantCriteria.depositLimit, 45_000_000);
@@ -194,7 +194,7 @@ run('지역별 과거 표와 설정일이 없는 폴백을 analyzeCase 결과에
   const fallback = analyzeCase({
     basic: baseBasic(),
     rights: [{ date: '2020-05-01', type: '소유권이전', holder: '소유자', amount: '' }],
-    tenants: [{ name: '김예슬', moveIn: '2022-02-25', fixed: '2022-02-03', deposit: '50000000' }],
+    tenants: [{ name: '김예슬', moveIn: '2022-02-25', fixed: '2022-02-03', deposit: '50000000', dividendClaim: '있음', claimDeadlineMet: '충족' }],
   }, 'seoul');
   assert.strictEqual(fallback.smallTenantCriteria.basisSource, 'fallback');
   assert.strictEqual(fallback.smallTenantCriteria.effectiveFrom, '2023-02-21');
