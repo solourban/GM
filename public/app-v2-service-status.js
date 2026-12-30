@@ -21,6 +21,14 @@
   }
 
   async function getJson(url) {
+    // 설정 응답은 공통 캐시(5분·세션)를 사용해 상태 카드·탭 이동마다 다시 호출하지 않는다.
+    if (url === CONFIG_ENDPOINT && window.__auctionHttp?.fetchConfig) {
+      try {
+        return await window.__auctionHttp.fetchConfig();
+      } catch (error) {
+        throw new Error(error?.message || '상태 조회에 실패했습니다.');
+      }
+    }
     const res = await fetch(url, { headers: { Accept: 'application/json' } });
     const data = await res.json().catch(() => ({}));
     if (!res.ok || data.ok === false) throw new Error(data.error || '상태 조회에 실패했습니다.');

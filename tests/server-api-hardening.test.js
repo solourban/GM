@@ -42,7 +42,7 @@ async function postJson(route, body, headers = {}) {
 async function main() {
   const child = spawn(process.execPath, ['-r', PRELOAD, 'src/server.js'], {
     cwd: ROOT,
-    env: { ...process.env, PORT, RATE_LIMIT_MAX: '25', DATE_RATE_LIMIT_MAX: '25', NODE_ENV: 'test' },
+    env: { ...process.env, PORT, RATE_LIMIT_MAX: '25', DATE_RATE_LIMIT_MAX: '25', STATIC_RATE_LIMIT_MAX: '25', NODE_ENV: 'test' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
 

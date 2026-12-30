@@ -94,6 +94,13 @@
       .v2-tab-results-section:empty { display:none; }
       .results-section { display:block !important; padding-top:22px; scroll-margin-top:100px; }
       .results-section:empty { min-height:0; padding-top:0; padding-bottom:0; }
+      .results-section.v2-results-hidden-for-tab { display:none !important; }
+      .v2-current-case-bar { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; margin-bottom:12px; padding:10px 14px; border:1px solid var(--line); border-radius:12px; background:var(--bg); }
+      .v2-current-case-label { min-width:0; font-size:13px; line-height:1.5; overflow-wrap:anywhere; color:var(--ink-2); }
+      .v2-current-case-label b { display:inline-block; margin-right:6px; color:var(--accent); font-size:11px; font-weight:950; }
+      .v2-bulk-item-field { min-width:220px; margin-top:8px; }
+      .v2-bulk-item-field select { padding:9px 10px; font-size:12.5px; }
+      .v2-bulk-need-item { color:#9a6700; font-weight:800; }
       .v2-result-card { border-radius:18px; margin-bottom:16px; box-shadow:0 12px 28px rgba(0,0,0,.05); }
       .v2-result-card.step2, .v2-result-card.analysis { border-left:4px solid var(--accent); }
       .v2-case-overview-card { padding:0; overflow:hidden; }
@@ -335,6 +342,57 @@
     return section;
   }
 
+  // 현재 검토 중인 경매 물건 요약(탭 전환 시 상단 바에 표시).
+  function currentCaseLabelText() {
+    const raw = state.raw || {};
+    const basic = raw.basic || {};
+    const court = clean(raw.court || basic['법원']);
+    const caseNo = clean(raw.caseNo || basic['사건번호']);
+    const itemNo = clean(raw.selectedItemNo || basic['물건번호'] || state.selectedItemNo);
+    if (!caseNo && !court) return '';
+    const itemCount = Number(raw.itemCount || 0);
+    const itemText = itemNo
+      ? ` · 물건 ${itemNo}번${itemCount > 1 ? ` / ${itemCount}개` : ''}`
+      : (itemCount > 1 ? ` · 물건 ${itemCount}개 (물건번호 미선택)` : '');
+    const sampleText = raw.sample ? ' (체험용 샘플)' : '';
+    return `${court ? `${court} ` : ''}${caseNo}${itemText}${sampleText}`.trim();
+  }
+
+  // 독립 조회 화면(온비드·일괄조회 등)에서 이전 물건 분석 카드가 그대로 보이지 않도록
+  // 검색 탭이 아닐 때는 결과 영역을 숨기고, 현재 검토 중인 물건으로 돌아가는 버튼만 사람들에게 보여 준다.
+  function syncResultsVisibilityForTab() {
+    const results = $('resultsSection');
+    if (!results) return;
+    const hideForTab = (state.activeTab || 'search') !== 'search';
+    results.classList.toggle('v2-results-hidden-for-tab', hideForTab);
+    if (hideForTab) results.setAttribute('aria-hidden', 'true');
+    else results.removeAttribute('aria-hidden');
+  }
+
+  function ensureCurrentCaseBar() {
+    const label = currentCaseLabelText();
+    const show = (state.activeTab || 'search') !== 'search' && Boolean(label);
+    const existingBar = $('v2CurrentCaseBar');
+    if (!show) {
+      existingBar?.remove();
+      return;
+    }
+    const section = ensureTabResultsSection();
+    if (!section || !section.parentNode) return;
+    let bar = existingBar;
+    if (!bar) {
+      bar = document.createElement('div');
+      bar.id = 'v2CurrentCaseBar';
+      bar.className = 'container v2-current-case-bar';
+      section.parentNode.insertBefore(bar, section);
+    }
+    const sig = `${state.activeTab}|${label}`;
+    if (bar.dataset.sig !== sig) {
+      bar.dataset.sig = sig;
+      bar.innerHTML = `<span class="v2-current-case-label"><b>현재 검토 중인 물건</b>${esc(label)}</span><button type="button" class="v2-secondary-btn v2-small-btn" data-action="back-to-current-case">이 물건으로 돌아가기</button>`;
+    }
+  }
+
   function syncTabResultsVisibility() {
     const section = ensureTabResultsSection();
     if (!section) return null;
@@ -344,6 +402,8 @@
     if (!show || (previousTab && previousTab !== activeTab)) section.innerHTML = '';
     section.dataset.activeTab = activeTab;
     section.classList.toggle('active', show);
+    syncResultsVisibilityForTab();
+    ensureCurrentCaseBar();
     return section;
   }
 
@@ -376,14 +436,124 @@
     return option.value;
   }
 
+  // ── 설정·법원 목록 캐시 & 429(Retry-After) 안내 공통 헬퍼 ──────────────────
+  // /api/config·/api/courts 같은 정적·준정적 응답을 세션에 캐시해 탭 이동·샘플 전환마다 다시 부르지 않는다.
+  const CONFIG_CACHE_KEY = 'auction-note:v2:config-cache';
+  const CONFIG_CACHE_TTL_MS = 5 * 60 * 1000;
+  const COURTS_CACHE_KEY = 'auction-note:v2:courts-cache';
+  const COURTS_CACHE_TTL_MS = 30 * 60 * 1000;
+  let configMemory = null;
+  let configInflight = null;
+  let courtsMemory = null;
+  let courtsInflight = null;
+
+  function readSessionJson(key) {
+    try {
+      const raw = sessionStorage.getItem(key);
+      return raw ? JSON.parse(raw) : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function writeSessionJson(key, value) {
+    try { sessionStorage.setItem(key, JSON.stringify(value)); } catch (_) {}
+  }
+
+  function retryAfterSecondsFrom(response, data) {
+    const fromBody = Number(data?.retryAfterSeconds);
+    if (Number.isFinite(fromBody) && fromBody > 0) return Math.ceil(fromBody);
+    const header = response?.headers?.get?.('Retry-After');
+    const fromHeader = Number(header);
+    if (Number.isFinite(fromHeader) && fromHeader > 0) return Math.ceil(fromHeader);
+    return 0;
+  }
+
+  function rateLimitMessage(response, data, fallback) {
+    if (response?.status === 429 || data?.reasonCode === 'RATE_LIMITED') {
+      const sec = retryAfterSecondsFrom(response, data);
+      return sec > 0
+        ? `요청이 너무 많습니다. 약 ${sec}초 후 다시 시도해주세요.`
+        : '요청이 너무 많습니다. 잠시 후 다시 시도해주세요.';
+    }
+    return clean(data?.error || data?.message || fallback || '요청에 실패했습니다.');
+  }
+
+  async function fetchConfigCached(force = false) {
+    if (!force) {
+      if (configMemory && Date.now() - configMemory.at < CONFIG_CACHE_TTL_MS) return configMemory.data;
+      const cached = readSessionJson(CONFIG_CACHE_KEY);
+      if (cached?.data && Date.now() - Number(cached.at || 0) < CONFIG_CACHE_TTL_MS) {
+        configMemory = cached;
+        return cached.data;
+      }
+    }
+    if (configInflight) return configInflight;
+    configInflight = (async () => {
+      try {
+        const res = await fetch('/api/config', { headers: { Accept: 'application/json' } });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          const err = new Error(rateLimitMessage(res, data, '설정을 불러오지 못했습니다.'));
+          err.status = res.status;
+          err.response = data;
+          err.retryAfterSeconds = retryAfterSecondsFrom(res, data);
+          throw err;
+        }
+        configMemory = { at: Date.now(), data };
+        writeSessionJson(CONFIG_CACHE_KEY, configMemory);
+        return data;
+      } finally {
+        configInflight = null;
+      }
+    })();
+    return configInflight;
+  }
+
+  async function fetchCourtsCached(force = false) {
+    if (!force) {
+      if (courtsMemory && Date.now() - courtsMemory.at < COURTS_CACHE_TTL_MS) return courtsMemory.data;
+      const cached = readSessionJson(COURTS_CACHE_KEY);
+      if (cached?.data && Date.now() - Number(cached.at || 0) < COURTS_CACHE_TTL_MS) {
+        courtsMemory = cached;
+        return cached.data;
+      }
+    }
+    if (courtsInflight) return courtsInflight;
+    courtsInflight = (async () => {
+      try {
+        const res = await fetch('/api/courts', { headers: { Accept: 'application/json' } });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          const err = new Error(rateLimitMessage(res, data, '법원 목록을 불러오지 못했습니다.'));
+          err.status = res.status;
+          err.response = data;
+          err.retryAfterSeconds = retryAfterSecondsFrom(res, data);
+          throw err;
+        }
+        courtsMemory = { at: Date.now(), data };
+        writeSessionJson(COURTS_CACHE_KEY, courtsMemory);
+        return data;
+      } finally {
+        courtsInflight = null;
+      }
+    })();
+    return courtsInflight;
+  }
+
+  window.__auctionHttp = {
+    fetchConfig: fetchConfigCached,
+    fetchCourts: fetchCourtsCached,
+    retryAfterSecondsFrom,
+    rateLimitMessage,
+  };
+
   async function loadCourts() {
     const select = $('jiwonNmV2');
     if (!select || select.options.length) return;
     const fallback = ['서울중앙지방법원','서울동부지방법원','서울서부지방법원','서울남부지방법원','서울북부지방법원','수원지방법원','인천지방법원','대전지방법원','천안지원','청주지방법원','부산지방법원','대구지방법원','광주지방법원','전주지방법원','제주지방법원'];
     try {
-      const res = await fetch('/api/courts');
-      if (!res.ok) throw new Error('court-list-unavailable');
-      const data = await res.json();
+      const data = await fetchCourtsCached();
       const courts = Array.isArray(data.courts) ? data.courts.map((x) => x.name) : fallback;
       state.courtOptions = courts;
       state.courtSupportCount = Number(data.count || courts.length || 0);
@@ -545,7 +715,9 @@
         state.fetchReasonCode = clean(data.reasonCode || data?.raw?.reasonCode || '');
         state.fetchFallback = data.fallback || data?.raw?.fallback || null;
         state.fetchBlocked = Boolean(data.blocked || rawStatus === 'blocked' || state.fetchReasonCode === 'IPCHECK_FALSE');
-        throw new Error(data.error || data?.raw?.error || data.detail || '조회에 실패했습니다.');
+        throw new Error(window.__auctionHttp?.rateLimitMessage
+          ? window.__auctionHttp.rateLimitMessage(res, data, data?.raw?.error || data.detail || '조회에 실패했습니다.')
+          : (data.error || data?.raw?.error || data.detail || '조회에 실패했습니다.'));
       }
       state.status = 'success';
       state.raw = data.raw;
@@ -767,12 +939,16 @@
   function itemOptionLabel(item) {
     const where = clean(item.buildingDetail) || clean(item.address) || '주소 확인 필요';
     const shortWhere = where.length > 34 ? `${where.slice(0, 34)}…` : where;
+    // 유찰횟수는 대법원 물건상세 flbdNcnt 하나만 쓴다. 물건상세로 확인하지 못한 물건은
+    // 사건내역 회차(dspslDxdyDnum)를 유찰횟수처럼 보여 주지 않고 '유찰 확인 전'으로 표시한다.
+    const failText = item.officialFailCount === true ? `유찰 ${Number(item.failCount || 0)}회` : '유찰 확인 전';
     const parts = [
       `${item.itemNo}번`,
+      item.usage || '용도 미확인',
       shortWhere,
       item.appraisalAmount ? `감정 ${Number(item.appraisalAmount).toLocaleString('ko-KR')}원` : '감정가 미확인',
       item.minPrice ? `최저 ${Number(item.minPrice).toLocaleString('ko-KR')}원` : '최저가 미확인',
-      `유찰 ${Number(item.failCount || 0)}회`,
+      failText,
     ];
     if (item.batchSale) parts.push(`일괄매각 ${Number(item.groupItemCount || 0)}개 묶음(물건 ${batchGroupRange(item)} · 묶음 전체 기준)`);
     if (!item.saleScheduled) parts.push('매각기일 없음');
@@ -817,6 +993,7 @@
         <span class="v2-badge">물건번호 선택</span>
         <h3>${esc(raw.caseNo || '')} · 물건 ${items.length}개</h3>
         <p class="v2-note">한 사건에 물건이 여러 개면 물건번호마다 감정가·최저가·유찰횟수가 다를 수 있습니다. 하나를 골라야 권리분석과 수익률 계산을 이어갈 수 있습니다.</p>
+        <p class="v2-note" data-failcount-note>유찰횟수는 대법원 물건상세 flbdNcnt와 매각기일 목록 yuchalCnt 공식 값 기준입니다. 공식 확인 전 물건은 '유찰 확인 전'으로 표시하며, 물건을 선택해 조회하면 공식 유찰횟수로 다시 확인합니다.</p>
         ${batchSaleSummary(raw) ? `<p class="v2-note" data-batch-sale-note>${esc(batchSaleSummary(raw))}</p>` : ''}
         <div class="v2-form" style="grid-template-columns:minmax(220px,1.7fr) auto;">
           <label class="v2-field"><span>물건번호</span><select id="v2ItemNoSelect">
@@ -1157,7 +1334,9 @@
     try {
       const res = await fetch('/api/analyze', { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ raw: state.raw, manual: manualForAnalyze(), region: state.region || 'other' }) });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data.ok) throw new Error(data.error || data.detail || '권리분석에 실패했습니다.');
+      if (!res.ok || !data.ok) throw new Error(window.__auctionHttp?.rateLimitMessage
+        ? window.__auctionHttp.rateLimitMessage(res, data, data.detail || '권리분석에 실패했습니다.')
+        : (data.error || data.detail || '권리분석에 실패했습니다.'));
       state.report = data.report;
       state.reportAt = new Date().toLocaleString('ko-KR');
       state.analyzeError = '';
@@ -1300,6 +1479,18 @@
     });
   }
 
+  // 워크플로 단계 CTA: 대상 단계를 실제로 활성화한 뒤 그 단계의 카드로 이동한다.
+  function focusWorkflowCard(stepId, cardId) {
+    const shell = window.__auctionWorkflowShell;
+    const target = cardId ? $(cardId) : null;
+    if (shell?.moveTo) {
+      shell.moveTo(stepId);
+      if (target) setTimeout(() => target.scrollIntoView({ behavior:'smooth', block:'start' }), 80);
+      return;
+    }
+    target?.scrollIntoView({ behavior:'smooth', block:'start' });
+  }
+
   function bindResultControls() {
     const root = $('resultsSection');
     if (!root || root.__v2Bound) return;
@@ -1350,15 +1541,14 @@
       if (action === 'add-special') state.manual.specials.push({ type:'유치권', holder:'', date:'', amount:'' });
       if (action === 'remove-special') state.manual.specials.splice(Number(btn.dataset.index), 1);
       if (action === 'analyze') { runAnalyze(); return; }
-      if (action === 'scroll-analysis') { $('analysisCard')?.scrollIntoView({ behavior:'smooth', block:'start' }); return; }
+      if (action === 'scroll-analysis') { focusWorkflowCard('risk', 'analysisCard'); return; }
       if (action === 'scroll-bid-plan') {
-        const target = $('v2BidPlanCard') || $('v2BiddingSummaryCard') || $('analysisCard');
-        target?.scrollIntoView({ behavior:'smooth', block:'start' });
+        // 리스크 탭의 CTA가 리스크 탭에 머물지 않고 입찰가 단계를 활성화한 뒤 첫 카드로 이동한다.
+        focusWorkflowCard('bid', 'v2BiddingSummaryCard');
         return;
       }
       if (action === 'scroll-essential-docs') {
-        const target = $('v2EssentialDocumentsCard') || $('analysisCard');
-        target?.scrollIntoView({ behavior:'smooth', block:'start' });
+        focusWorkflowCard('risk', $('v2EssentialDocumentsCard') ? 'v2EssentialDocumentsCard' : 'analysisCard');
         return;
       }
       renderResults({ keepScroll:true });
@@ -1397,6 +1587,16 @@
 
   function bindGlobal() {
     document.addEventListener('click', (event) => {
+      const backBtn = event.target.closest?.('[data-action="back-to-current-case"]');
+      if (backBtn) {
+        state.activeTab = 'search';
+        ensureHeaderTabs();
+        ensureHomePanels();
+        syncTabResultsVisibility();
+        const results = $('resultsSection');
+        results?.scrollIntoView({ behavior:'smooth', block:'start' });
+        return;
+      }
       const tab = event.target.closest('.v2-tab');
       if (tab?.dataset.tab) {
         state.activeTab = tab.dataset.tab;
@@ -1619,6 +1819,8 @@
     renderResults();
     window.__auctionV2 = { state, renderResults, openStep2, closeStep2, tabResultsRoot: ensureTabResultsSection, syncTabResultsVisibility, setSearchMode, applyDocumentResult, documentRelation, runAnalyze, fillSearchForm };
     window.__auctionV2.itemGuardState = itemGuardState;
+    // 케이스가 바뀌면 탭 상단의 '현재 검토 중인 물건' 표시도 따라 갱신한다.
+    setInterval(() => { if ((state.activeTab || 'search') !== 'search') ensureCurrentCaseBar(); }, 600);
   }
 
   document.addEventListener('DOMContentLoaded', boot);

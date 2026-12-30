@@ -455,6 +455,109 @@
     };
   }
 
+  const ALWAYS_INHERIT_TYPES = ['유치권', '법정지상권', '분묘기지권'];
+
+  // 배당·인수금액을 입찰 예정가 기준으로 다시 시뮬레이션한다.
+  // 서버 권리분석(src/analyzer.js simulateBaedang·calculateInherited)과 같은 규칙을 써서
+  // 입찰 예정가가 바뀜에 따라 배당액과 대항력 임차인의 미배당 인수금액이 함께 변하게 한다.
+  function recomputeAllocationAtBid(report, bidPrice) {
+    const bid = Math.max(0, Math.round(Number(bidPrice) || 0));
+    if (!(bid > 0) || !report || typeof report !== 'object') return null;
+    if (!Array.isArray(report.rights) || !Array.isArray(report.tenants)) return null;
+    const rights = report.rights.map((r) => ({ ...r, _baedang: 0 }));
+    const tenants = report.tenants.map((t) => ({ ...t, _choi: 0, _baedang: 0 }));
+    const criteria = report.smallTenantCriteria || {};
+    const limit = Number.isFinite(Number(criteria.depositLimit)) ? Math.max(0, Number(criteria.depositLimit)) : 0;
+    const maxAmt = Number.isFinite(Number(criteria.priorityLimit)) ? Math.max(0, Number(criteria.priorityLimit)) : 0;
+    let remain = bid;
+    const allocations = [];
+    const cost = Math.round(bid * 0.03);
+    allocations.push({ order: 1, label: '경매집행비용(임의 추정 3%)', amount: cost });
+    remain = Math.max(0, remain - cost);
+    const half = Math.floor(bid / 2);
+    let choiTotal = 0;
+    tenants.forEach((t) => {
+      const deposit = Math.max(0, Number(t.deposit || 0));
+      const hasDaehangRequirement = Boolean(t.moveIn && t.moveInValid);
+      if (hasDaehangRequirement && limit > 0 && maxAmt > 0 && deposit > 0 && deposit <= limit) {
+        const allow = Math.max(0, Math.min(deposit, maxAmt, half - choiTotal));
+        if (allow > 0) {
+          allocations.push({ order: 2, label: `소액임차인 최우선변제 (${t.name || '임차인'})`, amount: allow });
+          t._choi = allow;
+          choiTotal += allow;
+        } else {
+          t._choi = 0;
+        }
+      } else {
+        t._choi = 0;
+      }
+    });
+    remain = Math.max(0, remain - choiTotal);
+    const priority = [];
+    rights.forEach((r) => {
+      if (r.dateValid && /근저당|저당|전세권|담보가등기/.test(String(r.type || '')) && r.status === '소멸') {
+        priority.push({ kind: 'right', date: clean(r.date), label: `${r.type} (${r.holder})`, amount: Math.max(0, Number(r.amount || 0)), ref: r });
+      }
+    });
+    tenants.forEach((t) => {
+      const deposit = Math.max(0, Number(t.deposit || 0));
+      if (deposit > 0 && t.fixed && t.fixedValid && t.moveInValid) {
+        const choi = Math.max(0, Number(t._choi || 0));
+        const remainDep = Math.max(0, deposit - choi);
+        if (remainDep > 0) {
+          const wuseon = t.fixed > t.moveIn ? t.fixed : t.moveIn;
+          priority.push({ kind: 'tenant', date: wuseon, label: `임차인 우선변제 (${t.name || '임차인'})`, amount: remainDep, ref: t });
+        }
+      }
+    });
+    priority.sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
+    priority.forEach((p) => {
+      if (remain <= 0) return;
+      const pay = Math.max(0, Math.min(Math.max(0, Number(p.amount || 0)), remain));
+      if (!pay) return;
+      allocations.push({ order: 3, label: `${p.label} — ${p.date}`, amount: pay });
+      p.ref._baedang = Math.max(0, Number(p.ref._baedang || 0) + pay);
+      remain = Math.max(0, remain - pay);
+    });
+
+    const items = [];
+    let total = 0;
+    rights.forEach((r) => {
+      if (r.status === '인수') {
+        const amount = Math.max(0, Number(r.amount || 0));
+        const note = ALWAYS_INHERIT_TYPES.some((k) => String(r.type || '').includes(k)) ? '특수권리 확인 필요' : '선순위 권리 인수 가능성';
+        items.push({ label: `${r.type} (${r.holder})`, amount, note });
+        total += amount;
+      }
+    });
+    tenants.forEach((t) => {
+      if (t.daehang === '있음') {
+        const received = Math.max(0, Number(t._choi || 0) + Number(t._baedang || 0));
+        const unpaid = Math.max(0, Number(t.deposit || 0) - received);
+        if (unpaid > 0) {
+          items.push({ label: `대항력 임차인 미배당 보증금 추정 (${t.name || '임차인'})`, amount: unpaid, note: '배당 후 미배당 보증금 추정액입니다. 실제 배당 결과에 따라 보증금 전액 인수 가능성도 확인해야 합니다.' });
+          total += unpaid;
+        }
+      }
+    });
+    return { bidPrice: bid, allocations, surplus: remain, inherited: { total: Math.max(0, total), items } };
+  }
+
+  // 미확인 항목이 있을 때 인수금액 가정 문구를 실제 산식과 같은 값으로 만든다.
+  function inheritedAssumptionText(snapshot) {
+    const total = Math.max(0, Number(snapshot?.inheritedTotal || 0));
+    const reportTotal = Math.max(0, Number(snapshot?.reportInheritedTotal || 0));
+    const bidNote = snapshot?.inheritedBidPrice && total !== reportTotal
+      ? ` (입찰 예정가 ${won(snapshot.inheritedBidPrice)} 기준 재계산: 최저가 기준 ${won(reportTotal)} → ${won(total)})`
+      : '';
+    if (total > 0) {
+      return total !== reportTotal && snapshot?.inheritedBidPrice
+        ? `입력 기준 인수 추정액 ${won(total)}${bidNote}을(를) 가정`
+        : `입력 기준 인수 추정액 ${won(total)}을(를) 가정`;
+    }
+    return `인수금액을 0원으로 가정${bidNote}`;
+  }
+
   // 실거래가(국토부) 유사 거래 중앙값 → 동일 단지·건물 평균 순으로 목표 매도가 제안을 고른다.
   function readTradeSuggestion() {
     try {
@@ -529,6 +632,11 @@
     const hasPlannedBid = plannedBid > 0;
     const belowMinBid = hasPlannedBid && base.minBid > 0 && plannedBid < base.minBid;
     const bidEligible = !belowMinBid;
+    // 배당·인수금액은 입찰 예정가 기준으로 재계산한다(입찰가가 비어 있으면 최저가/감정가 기준 = 권리분석 결과와 동일).
+    const inheritedBasisBid = plannedBid > 0 ? plannedBid : (base.minBid || base.appraisedValue || 0);
+    const allocationAtBid = recomputeAllocationAtBid(report, inheritedBasisBid);
+    const inheritedTotal = allocationAtBid ? allocationAtBid.inherited.total : base.inheritedTotal;
+    const inheritedBidPrice = allocationAtBid && plannedBid > 0 ? plannedBid : 0;
 
     // 취득세율: 물건종별·가격구간 자동 제안, 직접 입력 시 오버라이드
     const kindSetting = ['auto', 'housing', 'non_housing'].includes(plan.propertyKind) ? plan.propertyKind : 'auto';
@@ -604,11 +712,11 @@
       + evictionCost
       + holdingInterest
       + prepaymentPenalty;
-    const totalBurden = totalAcquisitionCost + base.inheritedTotal;
+    const totalBurden = totalAcquisitionCost + inheritedTotal;
     const requiredCash = Math.max(0, totalBurden - loanAmount);
 
     // 양도세 취득가액 = 낙찰가 + 인수금액(대항력 임차인 미배당 보증금 등 인수 권리)
-    const capitalGainAcquisitionPrice = plannedBid + base.inheritedTotal;
+    const capitalGainAcquisitionPrice = plannedBid + inheritedTotal;
     const preTaxProfit = expectedSalePrice ? expectedSalePrice - capitalGainAcquisitionPrice : 0;
     const deductibleCost = acquisitionTax
       + ruralTax
@@ -717,7 +825,11 @@
 
     return {
       ...base,
-      // 미확인 항목이 있으면 인수금액 0원을 가정한 '가정 시뮬레이션'으로 표시한다.
+      // 미확인 항목이 있으면 인수금액을 가정한 '가정 시뮬레이션'으로 표시(추천 등급은 숨김).
+      inheritedTotal,
+      reportInheritedTotal: base.inheritedTotal,
+      inheritedBidPrice,
+      allocationAtBid,
       inheritedUnconfirmed: base.reportConfirmed !== true,
       plan,
       plannedBid,
@@ -787,7 +899,8 @@
       combinedIncomeTax,
       otherIncomeTax,
       incomeTaxIncrement,
-      profitGrade: expectedSalePrice && !belowMinBid ? profitGradeFor(afterTaxProfit) : null,
+      // 미확인 항목이 있으면 '우수' 같은 추천 등급을 붙이지 않는다(확인 정보가 있는데 confirmed가 아닌 경우).
+      profitGrade: expectedSalePrice && !belowMinBid && !(report?.confirmation && report.confirmation.confirmed !== true) ? profitGradeFor(afterTaxProfit) : null,
       totalAcquisitionCost,
       totalBurden,
       requiredCash,
@@ -1000,7 +1113,7 @@
     };
   }
 
-  function renderBidSimulatorHtml(sim) {
+  function renderBidSimulatorHtml(sim, options = {}) {
     if (!sim?.available) {
       return `<p class="v2-note">${esc(sim?.reason || '시뮬레이터를 계산할 조건이 부족합니다.')}</p>`;
     }
@@ -1010,7 +1123,7 @@
       if (row.isUpper) tags.push(sim.upperSource);
       if (row.isPlanned) tags.push('현재 입력');
       if (row.overMaxBid) tags.push('목표 초과');
-      else if (row.profitAvailable && row.meetsTarget) tags.push('목표 충족');
+      else if (!options.hideRecommendation && row.profitAvailable && row.meetsTarget) tags.push('목표 충족');
       const classes = ['v2-bid-sim-row'];
       if (row.isPlanned) classes.push('is-planned');
       if (row.overMaxBid) classes.push('is-over');
@@ -1105,7 +1218,9 @@
     snapshot.bidSimulator = buildBidSimulator(plan, report, snapshot);
     snapshot.message = messageForSnapshot(snapshot);
     if (snapshot.inheritedUnconfirmed) {
-      snapshot.message = `미확인 항목이 있어 인수금액 0원을 가정한 가정 시뮬레이션입니다. ${snapshot.message}`;
+      snapshot.message = snapshot.inheritedTotal > 0
+        ? `미확인 항목이 있어 ${inheritedAssumptionText(snapshot)}한 가정 시뮬레이션입니다(추천 등급 아님). ${snapshot.message}`
+        : `미확인 항목이 있어 인수금액을 0원으로 가정한 가정 시뮬레이션입니다(추천 등급 아님). ${snapshot.message}`;
     }
     return snapshot;
   }
@@ -1243,9 +1358,9 @@
       available: true,
       value: `약 ${formatRoiApprox(ref.roi)}`,
       basis: `${basisLabel} ${won(basisPrice)} 기준 · ${purpose}`,
-      note: `세후 순수익 ${won(ref.afterTaxProfit)} · 투입 현금 ${won(requiredCash)} 기준 · ${ref.isDealerMode ? '매매사업자(단타)' : '개인 양도세'} 가정${targetNote}`,
+      note: `세후 순수익 ${won(ref.afterTaxProfit)} · 투입 현금 ${won(requiredCash)} 기준 · ${ref.isDealerMode ? '매매사업자(단타)' : '개인 양도세'} 가정${targetNote}${snapshot.inheritedUnconfirmed ? ` · 미확인 항목 있음(${inheritedAssumptionText(snapshot)})` : ''}`,
       negative: Number(ref.roi) < 0,
-      grade: profitGradeFor(ref.afterTaxProfit),
+      grade: (report?.confirmation && report.confirmation.confirmed !== true) ? null : profitGradeFor(ref.afterTaxProfit),
       afterTaxProfit: ref.afterTaxProfit,
     };
   }
@@ -1256,6 +1371,10 @@
     if (snapshot.expectedSalePrice) parts.push(`적용 매도가: 예상 매도가 ${won(snapshot.expectedSalePrice)} (현재 입찰가 수익성 계산용)`);
     else parts.push('적용 매도가: 예상 매도가 미입력 — 수익·수익률 미계산');
     if (snapshot.targetSalePrice > 0) parts.push(`목표 매도가 ${won(snapshot.targetSalePrice)}는 최대 응찰가 역산에만 사용`);
+    if (snapshot.inheritedBidPrice && snapshot.inheritedTotal !== snapshot.reportInheritedTotal) {
+      parts.push(`배당·인수 입찰 예정가 기준 재계산: 최저가 기준 ${won(snapshot.reportInheritedTotal)} → ${won(snapshot.inheritedTotal)} (입찰 예정가 ${won(snapshot.inheritedBidPrice)})`);
+    }
+    if (snapshot.inheritedUnconfirmed) parts.push(`미확인 항목 있음: ${inheritedAssumptionText(snapshot)}`);
     if (!snapshot.isDealerMode && snapshot.holdingRuleLabel) parts.push(`양도세: ${snapshot.holdingRuleLabel}`);
     return parts.join(' · ');
   }
@@ -1350,7 +1469,7 @@
     });
     const simEl = card.querySelector('#v2BidSimulatorTable');
     if (simEl) {
-      const simHtml = renderBidSimulatorHtml(snapshot.bidSimulator);
+      const simHtml = renderBidSimulatorHtml(snapshot.bidSimulator, { hideRecommendation: snapshot.inheritedUnconfirmed });
       if (simEl.dataset.simHtml !== simHtml) {
         simEl.dataset.simHtml = simHtml;
         simEl.innerHTML = simHtml;
@@ -1391,6 +1510,8 @@
     });
 
     const maxBid = snapshot.maxBid;
+    const maxBidLabel = snapshot.inheritedUnconfirmed ? '최대 응찰가(참고값 · 가정 시뮬레이션)' : '최대 응찰가(진입 가능)';
+    setText(card, 'maxBidLabel', maxBidLabel);
     setText(card, 'maxBidAmount', maxBid && maxBid.feasible ? won(maxBid.amount) : (maxBid ? (maxBid.belowMinBid ? '가능한 입찰 구간 없음' : '목표 미달') : '-'));
     setText(card, 'maxBidCriterion', maxBid
       ? (maxBid.criterion === 'profit' ? `최소 세후 순수익 ${won(maxBid.targetProfit)}` : `세후 수익률 ${Number(maxBid.targetRoi).toFixed(1)}%`)
@@ -1399,9 +1520,11 @@
     setText(card, 'maxBidResultProfit', maxBid ? won(maxBid.afterTaxProfit) : '-');
     setText(card, 'maxBidResultRoi', maxBid && maxBid.requiredCash ? percent(maxBid.roi) : '-');
     const maxBidNoteText = maxBid ? maxBid.message : '목표 매도가(또는 예상 매도가)를 입력하면 최대 응찰가를 역산합니다.';
-    setText(card, 'maxBidNote', snapshot.inheritedUnconfirmed ? `[가정 시뮬레이션 · 인수금액 미확인] ${maxBidNoteText}` : maxBidNoteText);
+    setText(card, 'maxBidNote', snapshot.inheritedUnconfirmed ? `[가정 시뮬레이션 · ${inheritedAssumptionText(snapshot)}] ${maxBidNoteText}` : maxBidNoteText);
     setText(card, 'confirmationWarning', snapshot.inheritedUnconfirmed
-      ? '⚠ 미확인 항목이 있어 인수금액을 0원으로 가정한 가정 시뮬레이션입니다. 이 계산은 확정 입찰가가 아니며, Step 2에서 공식 서류·임차인·특수권리를 확인한 뒤 다시 분석해야 합니다.'
+      ? (snapshot.inheritedTotal > 0
+        ? `⚠ 미확인 항목이 있어 ${inheritedAssumptionText(snapshot)}한 가정 시뮬레이션입니다. 이 계산은 확정 입찰가가 아니며 추천 등급(우수·진입 가능)을 표시하지 않습니다. Step 2에서 공식 서류·임차인·특수권리를 확인한 뒤 다시 분석해야 합니다.`
+        : '⚠ 미확인 항목이 있어 인수금액을 0원으로 가정한 가정 시뮬레이션입니다. 이 계산은 확정 입찰가가 아니며 추천 등급을 표시하지 않습니다. Step 2에서 공식 서류·임차인·특수권리를 확인한 뒤 다시 분석해야 합니다.')
       : '');
     setText(card, 'maxBidBreakEvenBid', snapshot.breakEvenBid != null ? won(snapshot.breakEvenBid) : '-');
     setText(card, 'maxBidBreakEvenSalePrice', snapshot.breakEvenSalePriceSolved ? won(snapshot.breakEvenSalePriceSolved) : '-');
@@ -1485,7 +1608,7 @@
           <div class="v2-info-box"><span>세금 증분(합산−단독)</span><strong data-bid-plan="incomeTaxIncrement">-</strong><small data-bid-plan="otherIncomeNote">매매사업자 모드에서만 적용</small></div>
         </div>
         <h4 style="margin-top:14px;">목표 기반 최대 응찰가 역산</h4>
-        <p class="v2-note">목표 매도가(비우면 예상 매도가·유사 거래 중앙값·동일 단지 실거래 평균 사용)와 목표 세후 수익률(또는 최소 세후 순수익 금액)을 넣으면, 취득세·등기·수리·명도·이자·인수금·양도세를 모두 반영한 최대 진입 가능 금액을 이진탐색으로 계산합니다.</p>
+        <p class="v2-note">목표 매도가(비우면 예상 매도가·유사 거래 중앙값·동일 단지 실거래 평균 사용)와 목표 세후 수익률(또는 최소 세후 순수익 금액)을 넣으면, 취득세·등기·수리·명도·이자·인수금·양도세를 모두 반영한 최대 응찰가(참고값)를 이진탐색으로 계산합니다.</p>
         <div class="v2-input-grid">
           ${inputHtml('targetSalePrice', '목표 매도가', '비우면 예상 매도가 사용')}
           ${inputHtml('targetRoi', '목표 세후 수익률(%)', '예: 20')}
@@ -1498,7 +1621,7 @@
           <button type="button" class="v2-secondary-btn" data-bid-suggest="trade" disabled>동일 단지·건물 실거래 후보 없음</button>
         </div>
         <div class="v2-grid four v2-bid-target-results">
-          <div class="v2-info-box"><span>최대 응찰가(진입 가능)</span><strong data-bid-plan="maxBidAmount">-</strong></div>
+          <div class="v2-info-box"><span data-bid-plan="maxBidLabel">최대 응찰가(진입 가능)</span><strong data-bid-plan="maxBidAmount">-</strong></div>
           <div class="v2-info-box"><span>목표 기준</span><strong data-bid-plan="maxBidCriterion">-</strong></div>
           <div class="v2-info-box"><span>목표 매도가 기준</span><strong data-bid-plan="maxBidSource">-</strong></div>
           <div class="v2-info-box"><span>최대 응찰가 기준 세후수익</span><strong data-bid-plan="maxBidResultProfit">-</strong><small data-bid-plan="maxBidResultRoi">-</small></div>
@@ -1828,6 +1951,9 @@
     computeCoreSnapshot,
     computePlan,
     currentSnapshot,
+    recomputeAllocationAtBid,
+    inheritedAssumptionText,
+    roiHighlightOf,
   };
 
   setInterval(upsertBidPlanCard, 700);

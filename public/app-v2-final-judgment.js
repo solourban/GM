@@ -83,6 +83,11 @@
     return currentReport?.confirmation?.confirmed === true;
   }
 
+  // 미확인 항목이 있으면 수익 등급(우수·양호 등)을 붙이지 않는다.
+  function confirmedForGrade(currentReport) {
+    return !(currentReport?.confirmation && currentReport.confirmation.confirmed !== true);
+  }
+
   function unconfirmedLabels(currentReport) {
     return Array.isArray(currentReport?.confirmation?.unconfirmed) && currentReport.confirmation.unconfirmed.length
       ? currentReport.confirmation.unconfirmed
@@ -212,15 +217,18 @@
   function reasons(currentReport, location, trades) {
     const list = [];
     const riskLevel = currentReport?.risk?.level || 'ok';
-    const inheritedTotal = numberValue(currentReport?.inherited?.total);
     const comparison = trades?.comparison || {};
     const count = tradeCount(trades);
     const scope = tradeScope(trades);
     const bidPlan = bidPlanSnapshot(currentReport);
+    const inheritedTotal = bidPlan && Number.isFinite(Number(bidPlan.inheritedTotal))
+      ? Number(bidPlan.inheritedTotal)
+      : numberValue(currentReport?.inherited?.total);
 
     const confirmed = isConfirmed(currentReport);
     list.push(`권리 위험도: ${riskText(riskLevel, currentReport)}`);
-    if (inheritedTotal > 0) list.push(`인수 추정금액: ${money(inheritedTotal)}${confirmed ? ' 확인 필요' : ' (입력 기준 · 미확인 항목 있음)'}`);
+    const bidBasis = bidPlan?.inheritedBidPrice ? ' · 입찰 예정가 기준 재계산' : '';
+    if (inheritedTotal > 0) list.push(`인수 추정금액: ${money(inheritedTotal)}${confirmed ? ' 확인 필요' : ` (입력 기준 · 미확인 항목 있음${bidBasis})`}`);
     else if (confirmed) list.push('인수 추정금액: 확인 완료된 입력값 기준 0원');
     else list.push('인수 추정금액: 미확인 (미확인 항목 있음)');
     if (!confirmed) list.push(`미확인 항목: ${unconfirmedLabels(currentReport).join(' · ')}`);
@@ -274,13 +282,15 @@
       decision = { label: '판단 보류', tone: 'danger', score: decision.score, text: `현재 물건 key(${syncInfo.key})와 임시 데이터 key(${syncInfo.active || '없음'})가 일치하지 않아 이전 입지·실거래·판단 결과를 사용하지 않았습니다. 새로고침 후 다시 분석하세요.` };
     }
     const comparison = trades?.comparison || {};
-    const inheritedTotal = numberValue(currentReport?.inherited?.total);
+    const bidPlan = bidPlanSnapshot(currentReport);
+    const bidAdjustedInherited = bidPlan && Number.isFinite(Number(bidPlan.inheritedTotal));
+    const inheritedTotal = bidAdjustedInherited ? Number(bidPlan.inheritedTotal) : numberValue(currentReport?.inherited?.total);
     const minBid = reportMinBid(currentReport);
     const count = tradeCount(trades);
     const scope = tradeScope(trades);
     const avgRatio = scope.priceComparable ? Number(comparison.avgRatio || 0) : 0;
-    const bidPlan = bidPlanSnapshot(currentReport);
     const confirmed = isConfirmed(currentReport);
+    const bidBasis = bidAdjustedInherited && bidPlan.inheritedBidPrice ? ' · 입찰 예정가 기준 재계산' : '';
     return {
       decision,
       reasons: reasons(currentReport, location, trades),
@@ -291,7 +301,7 @@
       inheritedTotal,
       inheritedTotalText: confirmed
         ? (inheritedTotal > 0 ? money(inheritedTotal) : '0원')
-        : (inheritedTotal > 0 ? `${money(inheritedTotal)} (입력 기준 · 미확인 항목 있음)` : '미확인'),
+        : (inheritedTotal > 0 ? `${money(inheritedTotal)} (입력 기준 · 미확인 항목 있음${bidBasis})` : '미확인'),
       minBidBurden: minBid + inheritedTotal,
       minBidBurdenText: confirmed ? money(minBid + inheritedTotal) : (inheritedTotal > 0 ? money(minBid + inheritedTotal) : '미확인'),
       tradeCount: count,
@@ -325,7 +335,10 @@
         holdingMonthlyCost: bidPlan.holdingMonthlyCost,
         afterTaxProfit: bidPlan.afterTaxProfit,
         roi: bidPlan.roi,
-        profitGrade: !bidPlan.belowMinBid && bidPlan.expectedSalePrice
+        inheritedTotal: bidPlan.inheritedTotal,
+        inheritedBidPrice: bidPlan.inheritedBidPrice || 0,
+        inheritedUnconfirmed: Boolean(bidPlan.inheritedUnconfirmed),
+        profitGrade: !bidPlan.belowMinBid && bidPlan.expectedSalePrice && confirmedForGrade(currentReport)
           ? (window.__auctionBidPlan?.profitGradeFor?.(bidPlan.afterTaxProfit) || null)
           : null,
         message: clean(bidPlan.message || ''),
@@ -362,6 +375,7 @@
       <div class="v2-info wide"><div class="k">적용 매도가</div><div class="v">${esc(saleBasis + targetNote)}</div></div>
       <div class="v2-info"><div class="k">입찰 예정가</div><div class="v">${esc(money(plan.plannedBid))}</div></div>
       <div class="v2-info"><div class="k">입찰가 기준 실질부담</div><div class="v">${esc(money(plan.totalBurden))}</div></div>
+      <div class="v2-info"><div class="k">입찰가 기준 인수 추정${plan.inheritedBidPrice ? ` (입찰가 ${money(plan.inheritedBidPrice)} 기준)` : ''}</div><div class="v">${esc(plan.inheritedUnconfirmed ? (plan.inheritedTotal > 0 ? `${money(plan.inheritedTotal)} (미확인 · 입력 기준)` : '0원 가정(미확인)') : money(plan.inheritedTotal || 0))}</div></div>
       <div class="v2-info"><div class="k">필요 현금</div><div class="v">${esc(plan.requiredCash > 0 ? money(plan.requiredCash) : '-')}</div></div>
       <div class="v2-info"><div class="k">세후수익</div><div class="v">${esc(plan.belowMinBid ? '입찰 불가' : money(plan.afterTaxProfit))}${grade ? ` <span class="v2-profit-grade ${esc(grade.key)}" title="${esc(grade.range)}">${esc(grade.label)}</span>` : ''}</div></div>
       <div class="v2-info"><div class="k">수익률</div><div class="v">${esc(plan.belowMinBid ? '입찰 불가' : (plan.expectedSalePrice ? ratioText(plan.roi) : '-'))}</div></div>

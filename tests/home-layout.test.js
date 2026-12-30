@@ -122,8 +122,8 @@ requireNotIncludes(core, 'v2-next-flow', 'duplicate next-step workflow list');
 requireIncludes('data-action="scroll-bid-plan"', 'bid-plan scroll action');
 requireIncludes('data-action="scroll-essential-docs"', 'essential-documents scroll action');
 requireIncludes('v2-analysis-next', 'post-analysis next-step panel');
-requireIncludes("const target = $('v2BidPlanCard') || $('v2BiddingSummaryCard') || $('analysisCard');", 'bid-plan scroll should target cards, not workflow tabs');
-requireIncludes("const target = $('v2EssentialDocumentsCard') || $('analysisCard');", 'essential-documents scroll should target cards, not workflow tabs');
+requireIncludes("focusWorkflowCard('bid', 'v2BiddingSummaryCard')", 'bid-plan CTA should activate the bid step and scroll to its first card');
+requireIncludes("focusWorkflowCard('risk', $('v2EssentialDocumentsCard') ? 'v2EssentialDocumentsCard' : 'analysisCard')", 'essential-documents CTA should activate the risk step and scroll to the target card');
 if (core.includes('document.querySelector(\'[data-workflow-step="bid"]\')') || core.includes('document.querySelector(\'[data-workflow-step="risk"]\')')) {
   fail('post-analysis scroll buttons should not target workflow tab buttons.');
 }

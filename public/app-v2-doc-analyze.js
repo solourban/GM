@@ -281,6 +281,14 @@
     setStatus(`${typeText}${pagesText}에서 텍스트 ${length.toLocaleString('ko-KR')}자를 추출했습니다. 아래 문서 연결 확인을 검토한 뒤 버튼으로 반영하세요.`, 'info');
   }
 
+  function documentErrorMessage(res, data, fallback) {
+    if (res?.status === 429) {
+      const sec = Number(data?.retryAfterSeconds) || Number(res.headers?.get?.('Retry-After')) || 0;
+      return sec > 0 ? `요청이 너무 많습니다. 약 ${sec}초 후 다시 시도해 주세요.` : '요청이 너무 많습니다. 잠시 후 다시 시도해 주세요.';
+    }
+    return data.error || fallback;
+  }
+
   async function extractPdf() {
     if (!state.file || state.busy) return;
     setBusy(true);
@@ -299,7 +307,7 @@
       if (!res.ok || !data.ok) {
         state.warnings = Array.isArray(data.warnings) ? data.warnings : [];
         updateWarnings();
-        setStatus(data.error || 'PDF 텍스트 추출에 실패했습니다.', 'error');
+        setStatus(documentErrorMessage(res, data, 'PDF 텍스트 추출에 실패했습니다.'), 'error');
         if (data.fallback?.mode === 'text') document.getElementById('v2DocTextInput')?.focus();
         return;
       }
@@ -336,7 +344,7 @@
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.ok) {
-        setStatus(data.error || '텍스트 분석에 실패했습니다.', 'error');
+        setStatus(documentErrorMessage(res, data, '텍스트 분석에 실패했습니다.'), 'error');
         return;
       }
       handleSuccess(data);
