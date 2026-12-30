@@ -182,6 +182,11 @@
       unresolved_moveIn: '전입일 확인 필요',
       unresolved_fixed: '확정일자 확인 필요',
       unresolved_claimDate: '배당요구일 확인 필요',
+      unresolved_claimDeadline: '배당요구종기 확인 필요',
+      unresolved_claimDeadlineMet: '배당요구종기 충족 여부 확인 필요',
+      unresolved_dividendClaim: '배당요구 여부 확인 필요',
+      unresolved_daehangDate: '대항력 발생일 확인 필요',
+      unresolved_occupancyDate: '점유개시일 확인 필요',
       unresolved_deposit: '보증금 확인 필요',
       unresolved_rent: '차임 확인 필요',
       unresolved_occupiedPart: '점유부분 확인 필요',
@@ -210,7 +215,7 @@
       s.manual.malso = { date: '', type: '근저당권', holder: '', amount: '' };
     }
     if (!Array.isArray(s.manual.tenants) || !s.manual.tenants.length) {
-      s.manual.tenants = [{ name: '', moveIn: '', fixed: '', deposit: '' }];
+      s.manual.tenants = [{ name: '', moveIn: '', fixed: '', deposit: '', dividendClaim: '', claimDate: '', claimDeadlineMet: '', daehangDate: '' }];
     }
     if (!Array.isArray(s.manual.specials)) s.manual.specials = [];
     s.manual.specReview = safeSpecReview(s.manual.specReview);
@@ -226,6 +231,11 @@
         moveIn: clean(item?.moveIn),
         fixed: clean(item?.fixed),
         claimDate: clean(item?.claimDate),
+        claimDeadline: clean(item?.claimDeadline),
+        claimDeadlineMet: clean(item?.claimDeadlineMet),
+        dividendClaim: clean(item?.dividendClaim),
+        daehangDate: clean(item?.daehangDate),
+        occupancyDate: clean(item?.occupancyDate),
         deposit: clean(item?.deposit),
         rent: clean(item?.rent),
         occupiedPart: clean(item?.occupiedPart),
@@ -287,7 +297,7 @@
   }
 
   function tenantHasValue(tenant) {
-    return ['name', 'moveIn', 'fixed', 'deposit'].some((key) => clean(tenant?.[key]));
+    return ['name', 'moveIn', 'fixed', 'deposit', 'dividendClaim', 'claimDate', 'claimDeadlineMet', 'daehangDate'].some((key) => clean(tenant?.[key]));
   }
 
   function occupantAnalysis(candidate) {
@@ -297,6 +307,10 @@
       moveIn: clean(values.moveIn),
       fixed: clean(values.fixed),
       deposit: moneyInput(values.deposit),
+      dividendClaim: clean(values.dividendClaim),
+      claimDate: clean(values.claimDate),
+      claimDeadlineMet: clean(values.claimDeadlineMet),
+      daehangDate: clean(values.daehangDate || values.occupancyDate),
     };
   }
 
@@ -308,13 +322,18 @@
       moveIn: clean(values.moveIn),
       fixed: clean(values.fixed),
       claimDate: clean(values.claimDate),
+      claimDeadline: clean(values.claimDeadline),
+      claimDeadlineMet: clean(values.claimDeadlineMet),
+      dividendClaim: clean(values.dividendClaim),
+      daehangDate: clean(values.daehangDate),
+      occupancyDate: clean(values.occupancyDate),
       deposit: moneyInput(values.deposit),
       rent: moneyInput(values.rent),
       occupiedPart: clean(values.occupiedPart),
       sourceId: id,
       confirmedAt,
     };
-    const hasReference = ['occupantName', 'claimDate', 'rent', 'occupiedPart'].some((key) => clean(review[key]));
+    const hasReference = ['occupantName', 'claimDate', 'claimDeadline', 'claimDeadlineMet', 'dividendClaim', 'daehangDate', 'occupancyDate', 'rent', 'occupiedPart'].some((key) => clean(review[key]));
     return hasReference ? review : null;
   }
 
@@ -330,13 +349,13 @@
     const index = findTenantByName(manual.tenants, incoming.name);
     if (index < 0) return null;
     const existing = manual.tenants[index] || {};
-    const fields = ['moveIn', 'fixed', 'deposit'];
+    const fields = ['moveIn', 'fixed', 'deposit', 'dividendClaim', 'claimDate', 'claimDeadlineMet', 'daehangDate'];
     const differing = fields.filter((key) => clean(incoming[key]) && clean(existing[key]) && clean(incoming[key]) !== clean(existing[key]));
     return differing.length ? { index, differing } : null;
   }
 
   function mergeTenant(existing, incoming, force = false) {
-    ['name', 'moveIn', 'fixed', 'deposit'].forEach((key) => {
+    ['name', 'moveIn', 'fixed', 'deposit', 'dividendClaim', 'claimDate', 'claimDeadlineMet', 'daehangDate'].forEach((key) => {
       const value = clean(incoming[key]);
       if (!value) return;
       if (force || !clean(existing[key]) || clean(existing[key]) === value) existing[key] = value;
@@ -350,7 +369,7 @@
       return;
     }
     const review = occupantReview(candidate, id, confirmedAt);
-    if (review && addUnique(manual.specReview.occupants, review, ['tenantName', 'occupantName', 'moveIn', 'fixed', 'claimDate', 'deposit', 'rent', 'occupiedPart'])) {
+    if (review && addUnique(manual.specReview.occupants, review, ['tenantName', 'occupantName', 'moveIn', 'fixed', 'claimDate', 'claimDeadline', 'claimDeadlineMet', 'dividendClaim', 'daehangDate', 'deposit', 'rent', 'occupiedPart'])) {
       summary.reviewAdded += 1;
     }
 
@@ -383,12 +402,12 @@
 
     const blankIndex = manual.tenants.findIndex((tenant) => !tenantHasValue(tenant));
     if (blankIndex >= 0) {
-      manual.tenants[blankIndex] = { name: '', moveIn: '', fixed: '', deposit: '', ...incoming };
+      manual.tenants[blankIndex] = { name: '', moveIn: '', fixed: '', deposit: '', dividendClaim: '', claimDate: '', claimDeadlineMet: '', daehangDate: '', ...incoming };
       summary.tenantsUpdated += 1;
       return;
     }
 
-    manual.tenants.push({ name: '', moveIn: '', fixed: '', deposit: '', ...incoming });
+    manual.tenants.push({ name: '', moveIn: '', fixed: '', deposit: '', dividendClaim: '', claimDate: '', claimDeadlineMet: '', daehangDate: '', ...incoming });
     summary.tenantsAdded += 1;
   }
 
@@ -491,7 +510,17 @@
     candidateEntries(result).forEach(({ type, candidate, id }) => {
       if (!selectedIds.has(id)) return;
       summary.selected += 1;
-      if (type === 'occupant') applyOccupant(candidate, id, replaceIds, summary, summary.at);
+      if (type === 'occupant') {
+        // 문서 전체의 배당요구종기(context.claimDeadline)와 후보의 배당요구일을 비교해 충족 여부를 보완한다.
+        const contextDeadline = clean(result?.context?.claimDeadline);
+        let effective = candidate;
+        if (contextDeadline && candidate?.values?.claimDate && !clean(candidate.values.claimDeadline)) {
+          const values = { ...candidate.values, claimDeadline: contextDeadline };
+          if (!clean(values.claimDeadlineMet)) values.claimDeadlineMet = clean(values.claimDate) <= contextDeadline ? '충족' : '미충족';
+          effective = { ...candidate, values };
+        }
+        applyOccupant(effective, id, replaceIds, summary, summary.at);
+      }
       if (type === 'special') applySpecial(candidate, id, summary, summary.at);
       if (type === 'takeover') applyTakeover(candidate, id, summary, summary.at);
     });
@@ -579,7 +608,12 @@
       ['occupantName', '점유자명'],
       ['moveIn', '전입일'],
       ['fixed', '확정일자'],
+      ['dividendClaim', '배당요구 여부'],
       ['claimDate', '배당요구일'],
+      ['claimDeadline', '배당요구종기'],
+      ['claimDeadlineMet', '종기 충족 여부'],
+      ['daehangDate', '대항력 발생일'],
+      ['occupancyDate', '점유개시일'],
       ['deposit', '보증금'],
       ['rent', '차임'],
       ['occupiedPart', '점유부분'],
@@ -691,6 +725,7 @@
         <strong>후보 ${count}건</strong>
         <span>임차·점유 ${occupants.length} · 특수권리 ${specialRights.length} · 인수 문구 ${takeoverPhrases.length}</span>
       </div>
+      ${clean(result?.context?.claimDeadline) ? `<p class="v2-note" data-spec-context="claimDeadline">문서 배당요구종기: ${esc(clean(result.context.claimDeadline))} — 배당요구일과 비교해 종기 충족 여부를 판정합니다.</p>` : ''}
       ${warnings.length ? `<div class="v2-spec-warnings">${warnings.map((warning) => `<span>${esc(warningLabel(warning))}</span>`).join('')}</div>` : ''}
       <div class="v2-spec-candidate-list">
         ${occupants.map(occupantHtml).join('')}

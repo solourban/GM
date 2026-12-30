@@ -52,10 +52,14 @@
     return app()?.state || null;
   }
 
+  function emptyTenant() {
+    return { name: '', moveIn: '', fixed: '', deposit: '', dividendClaim: '', claimDate: '', claimDeadlineMet: '', daehangDate: '' };
+  }
+
   function defaultManual() {
     return {
       malso: { date: '', type: '근저당권', holder: '', amount: '' },
-      tenants: [{ name: '', moveIn: '', fixed: '', deposit: '' }],
+      tenants: [emptyTenant()],
       specials: [],
       specReview: { occupants: [], specialRights: [], takeoverNotes: [] },
       confirmations: { officialDocs: false, tenants: false, specials: false },
@@ -93,18 +97,19 @@
     const itemNo = clean(s.raw.selectedItemNo || basic['물건번호'] || s.selectedItemNo || '').replace(/[^0-9]/g, '');
     if (!court || !caseNo) return null;
     const scope = window.__auctionItemScope;
-    const canonical = scope?.fromSource?.({ court, caseNo, itemNo })?.key || `${court}:${caseNo}${itemNo ? `#${itemNo}` : ''}`;
+    const canonicalBase = scope?.fromSource?.({ court, caseNo, itemNo })?.key || `${court}:${caseNo}${itemNo ? `#${itemNo}` : ''}`;
+    const canonical = s.raw?.documentSeparated ? `${canonicalBase}~doc` : canonicalBase;
     return { court, year, caseNo, itemNo, key: `${STORAGE_PREFIX}${canonical}` };
   }
 
-  function identityFromSearchForm() {
+  function identityFromSearchForm(overrideItemNo = '') {
     const court = normalizeCourt(document.getElementById('jiwonNmV2')?.value || '');
     const rawYear = clean(document.getElementById('saYearV2')?.value || '');
     const caseNo = normalizeCaseNo(document.getElementById('saSerV2')?.value || '', rawYear);
     const year = yearFromCaseNo(caseNo, rawYear);
     if (!court || !caseNo) return null;
     const current = currentCaseIdentity();
-    const pendingItemNo = clean(state()?.pendingItemNo || '').replace(/[^0-9]/g, '');
+    const pendingItemNo = clean(overrideItemNo || state()?.pendingItemNo || '').replace(/[^0-9]/g, '');
     const sameCase = current && current.court === court && current.caseNo === caseNo;
     const itemNo = pendingItemNo || (sameCase ? clean(current.itemNo) : '');
     const scope = window.__auctionItemScope;
@@ -148,6 +153,9 @@
     s.analyzeError = '';
     s.analyzing = false;
     s.validationWarnings = [];
+    s.documentMeta = null;
+    s.__persistLastSavedKey = '';
+    s.__persistLastSavedContent = '';
   }
 
   function clearTransientCaseData() {
@@ -202,8 +210,12 @@
         moveIn: clean(tenant?.moveIn),
         fixed: clean(tenant?.fixed),
         deposit: clean(tenant?.deposit),
+        dividendClaim: clean(tenant?.dividendClaim),
+        claimDate: clean(tenant?.claimDate),
+        claimDeadlineMet: clean(tenant?.claimDeadlineMet),
+        daehangDate: clean(tenant?.daehangDate),
       }))
-      : [{ name: '', moveIn: '', fixed: '', deposit: '' }];
+      : [emptyTenant()];
 
     return {
       malso: {
@@ -237,6 +249,11 @@
         moveIn: clean(item?.moveIn),
         fixed: clean(item?.fixed),
         claimDate: clean(item?.claimDate),
+        claimDeadline: clean(item?.claimDeadline),
+        claimDeadlineMet: clean(item?.claimDeadlineMet),
+        dividendClaim: clean(item?.dividendClaim),
+        daehangDate: clean(item?.daehangDate),
+        occupancyDate: clean(item?.occupancyDate),
         deposit: clean(item?.deposit),
         rent: clean(item?.rent),
         occupiedPart: clean(item?.occupiedPart),
@@ -297,6 +314,8 @@
     } else {
       resetCaseRuntimeState(s);
     }
+    s.__caseDataKey = identity.key;
+    s.__caseDataIsSample = false;
     s.__persistActiveCaseKey = identity.key;
     s.__persistRestoredKey = identity.key;
     s.__persistSwitchingCase = false;
@@ -318,6 +337,8 @@
     resetCaseRuntimeState(s);
     clearAnalysisDerivedData();
     syncActiveCaseSession(identity);
+    s.__caseDataKey = identity.key;
+    s.__caseDataIsSample = false;
     s.__persistActiveCaseKey = identity.key;
     s.__persistRestoredKey = identity.key;
     s.__coreCaseResetActiveKey = identity.key;
@@ -329,21 +350,48 @@
     return true;
   }
 
-  function prepareForSearchCase() {
+  // 검색·일괄조회·물건 선택 등으로 조회를 시작할 때: 기존 사건(샘플 포함)의 입력값을
+  // 먼저 완전히 비운다. 새 물건의 저장값은 실제 raw가 도착한 뒤 onRawReplaced에서 복원한다.
+  function prepareForSearchCase(overrideItemNo = '') {
     const s = state();
-    // 체험용 샘플에서는 사건 초기화를 하지 않는다.
-    if (!s || s.raw?.sample) return false;
-    const nextIdentity = identityFromSearchForm();
+    if (!s) return false;
+    const nextIdentity = identityFromSearchForm(overrideItemNo);
     if (!nextIdentity?.key) return false;
     if (!s.__coreCaseResetActiveKey || s.__coreCaseResetActiveKey === nextIdentity.key) return false;
 
     s.__persistSwitchingCase = true;
     resetCaseRuntimeState(s);
     clearTransientCaseData();
+    s.__caseDataKey = '';
+    s.__caseDataIsSample = false;
     s.__persistActiveCaseKey = nextIdentity.key;
     s.__persistRestoredKey = '';
     s.__coreCaseResetActiveKey = nextIdentity.key;
     s.__persistSwitchingCase = false;
+    return true;
+  }
+
+  // core.fetchCase가 새 raw를 state에 넣은 직후(렌더·저장 타이머 이전) 동기적으로 호출한다.
+  // 새 물건(법원+사건번호+물건번호)의 키가 이전에 입력값이 귀속된 키와 다르면
+  // 기존 권리·임차인·근저당·확인 완료·가정값을 완전히 초기화한 뒤, 새 물건의 저장값만 복원한다.
+  function onRawReplaced() {
+    const s = state();
+    if (!s?.raw) return false;
+    const identity = currentCaseIdentity();
+    if (!identity?.key) return false;
+    if (s.raw.sample) {
+      syncActiveCaseSession(identity);
+      s.__coreCaseResetActiveKey = identity.key;
+      return false;
+    }
+    if (s.__caseDataKey === identity.key && !s.__caseDataIsSample) {
+      // 같은 물건을 다시 조회한 경우에만 기존 입력값을 유지한다.
+      s.__coreCaseResetActiveKey = identity.key;
+      syncActiveCaseSession(identity);
+      return false;
+    }
+    s.__coreCaseResetActiveKey = identity.key;
+    applyCaseState(identity);
     return true;
   }
 
@@ -358,6 +406,8 @@
     s.__persistActiveCaseKey = identity.key;
     s.__persistRestoredKey = '';
     s.__persistSwitchingCase = false;
+    s.__caseDataKey = identity.key;
+    s.__caseDataIsSample = false;
     return true;
   }
 
@@ -374,6 +424,10 @@
           sessionStorage.setItem(ACTIVE_CASE_SESSION_KEY, identity.key);
         } catch (_) {}
         s.__coreCaseResetActiveKey = identity.key;
+        if (s.__caseDataKey !== identity.key) {
+          s.__caseDataKey = identity.key;
+          s.__caseDataIsSample = true;
+        }
       }
       return false;
     }
@@ -382,11 +436,19 @@
 
     if (!s.__coreCaseResetActiveKey) {
       s.__coreCaseResetActiveKey = identity.key;
+      if (s.__caseDataKey !== identity.key) {
+        applyCaseState(identity);
+        return true;
+      }
       syncActiveCaseSession(identity);
       return false;
     }
 
-    if (s.__coreCaseResetActiveKey === identity.key) return false;
+    if (s.__coreCaseResetActiveKey === identity.key) {
+      if (s.__caseDataKey === identity.key && !s.__caseDataIsSample) return false;
+      applyCaseState(identity);
+      return true;
+    }
     s.__coreCaseResetActiveKey = identity.key;
     applyCaseState(identity);
     return true;
@@ -421,7 +483,10 @@
 
   document.addEventListener('click', (event) => {
     if (event.target.closest('#btnFetchV2')) {
-      prepareForSearchCase();
+      const explicitItemNo = window.__auctionV2?.state?.itemPickerOpen
+        ? clean(document.getElementById('v2ItemNoSelect')?.value || '')
+        : '';
+      prepareForSearchCase(explicitItemNo);
       return;
     }
     if (!event.target.closest('[data-action="reset-current-case"]')) return;
@@ -438,6 +503,7 @@
   window.__auctionCaseScope = {
     syncCurrentCase,
     adoptCurrentCase,
+    onRawReplaced,
     resetCurrentCase: resetCurrentCaseState,
     prepareForSearchCase,
     currentCaseIdentity,

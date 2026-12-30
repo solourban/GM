@@ -26,7 +26,7 @@ requireIncludes(files.caseReset, 'resetCaseRuntimeState(s);', scenarioAtoB, 'bla
 requireIncludes(files.caseReset, 'v2CopySummaryCard', scenarioAtoB, 'copy summary cleanup');
 requireIncludes(files.caseReset, 'v2BidPlanCard', scenarioAtoB, 'bid simulation cleanup');
 requireIncludes(files.caseReset, 'v2BiddingSummaryCard', scenarioAtoB, 'pre-bid summary cleanup');
-requireIncludes(files.caseReset, 'function prepareForSearchCase()', scenarioAtoB, 'pre-fetch case preparation');
+requireIncludes(files.caseReset, 'function prepareForSearchCase(', scenarioAtoB, 'pre-fetch case preparation');
 requireIncludes(files.caseReset, "event.target.closest('#btnFetchV2')", scenarioAtoB, 'fetch button pre-clear hook');
 requireIncludes(files.caseReset, 's.__persistRestoredKey = \'\';', scenarioAtoB, 'saved state restore unlock for next case');
 

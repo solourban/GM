@@ -444,6 +444,7 @@
   }
 
   function reportNumbers(report) {
+    const tenantUnclear = Array.isArray(report?.tenants) && report.tenants.some((t) => t?.dividendUnclear === true || t?.inheritanceStatus === 'unclear');
     return {
       minBid: numberValue(report?.basic?.['최저매각가격'] || report?.basic?.['최저가']),
       appraisedValue: numberValue(report?.basic?.['감정평가액'] || report?.basic?.['감정가'] || report?.bidRec?.base),
@@ -451,7 +452,7 @@
       inheritedTotal: numberValue(report?.inherited?.total),
       bidDepositRate: numberValue(report?.basic?.['입찰보증금률']) || 10,
       riskLevel: report?.risk?.level || 'ok',
-      reportConfirmed: report?.confirmation?.confirmed === true,
+      reportConfirmed: report?.confirmation?.confirmed === true && report?.inherited?.status !== 'unclear' && !tenantUnclear,
     };
   }
 
@@ -476,10 +477,11 @@
     remain = Math.max(0, remain - cost);
     const half = Math.floor(bid / 2);
     let choiTotal = 0;
+    const dividendEligible = (t) => !(t.dividendClaim === '없음' || t.dividendClaim === '미확인' || t.dividendStatus === '없음' || t.dividendStatus === '불명확');
     tenants.forEach((t) => {
       const deposit = Math.max(0, Number(t.deposit || 0));
-      const hasDaehangRequirement = Boolean(t.moveIn && t.moveInValid);
-      if (hasDaehangRequirement && limit > 0 && maxAmt > 0 && deposit > 0 && deposit <= limit) {
+      const hasDaehangRequirement = Boolean((t.daehangDate || t.moveIn) && (t.daehangDate ? t.daehangDateValid !== false : t.moveInValid));
+      if (hasDaehangRequirement && dividendEligible(t) && limit > 0 && maxAmt > 0 && deposit > 0 && deposit <= limit) {
         const allow = Math.max(0, Math.min(deposit, maxAmt, half - choiTotal));
         if (allow > 0) {
           allocations.push({ order: 2, label: `소액임차인 최우선변제 (${t.name || '임차인'})`, amount: allow });
@@ -501,7 +503,7 @@
     });
     tenants.forEach((t) => {
       const deposit = Math.max(0, Number(t.deposit || 0));
-      if (deposit > 0 && t.fixed && t.fixedValid && t.moveInValid) {
+      if (dividendEligible(t) && deposit > 0 && t.fixed && t.fixedValid && t.moveInValid) {
         const choi = Math.max(0, Number(t._choi || 0));
         const remainDep = Math.max(0, deposit - choi);
         if (remainDep > 0) {
@@ -531,12 +533,35 @@
       }
     });
     tenants.forEach((t) => {
+      const deposit = Math.max(0, Number(t.deposit || 0));
       if (t.daehang === '있음') {
+        if (t.dividendStatus === '없음') {
+          if (deposit > 0) {
+            const label = t.dividendClaim === '있음'
+              ? `배당요구종기 미충족 임차인 인수 보증금 (${t.name || '임차인'})`
+              : `배당요구 없는 대항력 임차인 인수 보증금 (${t.name || '임차인'})`;
+            items.push({ label, amount: deposit, note: '배당요구 없음 — 배당으로 소멸하지 않고 보증금 전액이 인수됩니다.' });
+            total += deposit;
+          }
+        } else if (t.dividendStatus === '불명확' || t.dividendUnclear === true) {
+          if (deposit > 0) {
+            items.push({ label: `미확인 대항력 임차인 인수 가능 보증금 (${t.name || '임차인'})`, amount: deposit, note: '미확인/인수 가능성 확인 필요 — 배당요구·종기 충족·대항력 확인 필요', unclear: true });
+            total += deposit;
+          }
+        } else {
+          const received = Math.max(0, Number(t._choi || 0) + Number(t._baedang || 0));
+          const unpaid = Math.max(0, deposit - received);
+          if (unpaid > 0) {
+            items.push({ label: `대항력 임차인 미배당 보증금 추정 (${t.name || '임차인'})`, amount: unpaid, note: '배당 후 미배당 보증금 추정액입니다. 실제 배당 결과에 따라 보증금 전액 인수 가능성도 확인해야 합니다.' });
+            total += unpaid;
+          }
+        }
+      } else if ((t.daehang === '확인필요' || t.daehang === '?') && deposit > 0) {
         const received = Math.max(0, Number(t._choi || 0) + Number(t._baedang || 0));
-        const unpaid = Math.max(0, Number(t.deposit || 0) - received);
-        if (unpaid > 0) {
-          items.push({ label: `대항력 임차인 미배당 보증금 추정 (${t.name || '임차인'})`, amount: unpaid, note: '배당 후 미배당 보증금 추정액입니다. 실제 배당 결과에 따라 보증금 전액 인수 가능성도 확인해야 합니다.' });
-          total += unpaid;
+        const potential = Math.max(0, deposit - received);
+        if (potential > 0) {
+          items.push({ label: `대항력 미확인 임차인 인수 가능 보증금 (${t.name || '임차인'})`, amount: potential, note: '미확인/인수 가능성 확인 필요 — 대항력 확인 필요', unclear: true });
+          total += potential;
         }
       }
     });
@@ -603,6 +628,9 @@
     if (!snapshot.plannedBid) return '입찰가와 예상 매도가를 입력하면 필요 현금과 세후수익을 계산합니다.';
     if (snapshot.belowMinBid) {
       return `입찰 불가: 입찰 예정가 ${won(snapshot.plannedBid)}가 최저매각가격 ${won(snapshot.minBid)}보다 낮습니다. 최저가 이상으로 입력해야 수익·수익률을 판단할 수 있습니다.`;
+    }
+    if (snapshot.equityCollapsed) {
+      return `자기자본 0원 이하 — 대출 반영액 ${won(snapshot.loanAmount)}이 총투입자금 ${won(snapshot.totalBurden)} 이상이라 수익률·최대 응찰가를 산출할 수 없습니다. 입찰보증금 ${won(snapshot.bidDeposit)}은 입찰 시 별도 현금이 필요합니다.`;
     }
     if (snapshot.minBid && snapshot.plannedBid < snapshot.minBid) {
       return '입찰 예정가가 최저가보다 낮습니다. 실제 입찰 가능 금액인지 다시 확인하세요.';
@@ -714,10 +742,19 @@
       + prepaymentPenalty;
     const totalBurden = totalAcquisitionCost + inheritedTotal;
     const requiredCash = Math.max(0, totalBurden - loanAmount);
+    // 자기자본(실투입 현금)이 0원 이하 = 대출이 총투입자금(입찰가+비용+인수금)을 넘는 상태.
+    // 이때는 ROI·수익률과 최대 응찰가 추천을 산출하지 않는다.
+    const equityCollapsed = hasPlannedBid && requiredCash <= 0;
+    const roiAvailable = Boolean(expectedSalePrice && hasPlannedBid && requiredCash > 0 && !belowMinBid);
 
     // 양도세 취득가액 = 낙찰가 + 인수금액(대항력 임차인 미배당 보증금 등 인수 권리)
     const capitalGainAcquisitionPrice = plannedBid + inheritedTotal;
     const preTaxProfit = expectedSalePrice ? expectedSalePrice - capitalGainAcquisitionPrice : 0;
+    // 실제 현금 지출(총비용·현금흐름)과 세법상 양도소득세 필요경비를 분리한다.
+    // 개인 양도세: 일반 주택담보대출 이자(보유이자)는 필요경비 불산입(현금 지출에만 반영).
+    // 매매사업자(단타): 차입금 이자를 사업소득 필요경비로 반영한다.
+    const taxDeductibleHoldingInterest = isDealerMode ? holdingInterest : 0;
+    const nonDeductibleHoldingInterest = isDealerMode ? 0 : holdingInterest;
     const deductibleCost = acquisitionTax
       + ruralTax
       + registryCost
@@ -725,7 +762,7 @@
       + unpaidManagementFee
       + repairCost
       + evictionCost
-      + holdingInterest
+      + taxDeductibleHoldingInterest
       + prepaymentPenalty
       + sellBrokerageFee;
     const gainBeforeDeduction = expectedSalePrice ? preTaxProfit - deductibleCost : 0;
@@ -790,7 +827,7 @@
     const annualRentNet = monthlyRent ? monthlyRentNet * 12 : 0;
     const rentNetInvestment = Math.max(0, requiredCash - holdingInterest - rentDeposit);
     const rentYield = rentNetInvestment && annualRentNet ? (annualRentNet / rentNetInvestment) * 100 : 0;
-    const roi = requiredCash ? (afterTaxProfit / requiredCash) * 100 : 0;
+    const roi = roiAvailable ? (afterTaxProfit / requiredCash) * 100 : 0;
     const minBidRate = base.minBid ? (plannedBid / base.minBid) * 100 : 0;
     const appraisedRate = base.appraisedValue ? (plannedBid / base.appraisedValue) * 100 : 0;
 
@@ -806,7 +843,9 @@
             ? `${holdingRule.label} 단기세율을 적용했습니다(누진공제 없음).`
             : '보유 2년 이상: 누진세율(6~45%+누진공제)을 적용했습니다. 장기보유특별공제·다주택 중과는 미반영입니다.')),
       `양도세 지방소득세는 계산된 소득세의 ${localIncomeTaxRate}%로 반영했습니다.`,
-      '취득가액은 낙찰가 + 인수금액을 합산했고, 필요경비에는 취득세·등기·법무·수리·명도·보유이자·중도상환수수료·중개수수료를 반영했습니다.',
+      isDealerMode
+        ? '취득가액은 낙찰가 + 인수금액을 합산했고, 매매사업자(단타) 사업소득 필요경비에는 취득세·등기·법무·수리·명도·보유이자·중도상환수수료·중개수수료를 반영했습니다(차입금 이자는 사업소득 필요경비 인정).'
+        : `취득가액은 낙찰가 + 인수금액을 합산했고, 개인 양도소득세 필요경비에는 취득세·등기·법무·수리·명도·중도상환수수료·중개수수료만 반영했습니다. 보유이자: 세법상 필요경비 불산입(현금 지출에만 반영) — 보유기간 대출 이자 ${won(holdingInterest)}은 총비용·세후 순수익에는 반영하지만 양도차익에서는 공제하지 않았습니다.`,
       ruralTaxApplies
         ? `주택 전용면적 ${exclusiveArea}㎡(85㎡ 초과) 농어촌특별세 ${RURAL_TAX_RATE}%: ${won(plannedBid)} × ${RURAL_TAX_RATE}% = ${won(ruralTax)}을 취득세와 별도로 반영했습니다.`
         : `농어촌특별세(주택 85㎡ 초과 0.2%)는 ${propertyKind === 'housing' ? (exclusiveArea > 0 ? `전용 ${exclusiveArea}㎡로 85㎡ 이하` : '전용면적 미입력') : '주택으로 확인되지 않아'} 미반영입니다.`,
@@ -900,10 +939,16 @@
       otherIncomeTax,
       incomeTaxIncrement,
       // 미확인 항목이 있으면 '우수' 같은 추천 등급을 붙이지 않는다(확인 정보가 있는데 confirmed가 아닌 경우).
-      profitGrade: expectedSalePrice && !belowMinBid && !(report?.confirmation && report.confirmation.confirmed !== true) ? profitGradeFor(afterTaxProfit) : null,
+      profitGrade: expectedSalePrice && !belowMinBid && !equityCollapsed && !(report?.confirmation && report.confirmation.confirmed !== true) ? profitGradeFor(afterTaxProfit) : null,
       totalAcquisitionCost,
       totalBurden,
       requiredCash,
+      equityCollapsed,
+      roiAvailable,
+      holdingInterest,
+      taxDeductibleHoldingInterest,
+      nonDeductibleHoldingInterest,
+      taxDeductibleCost: deductibleCost,
       capitalGainAcquisitionPrice,
       preTaxProfit,
       deductibleCost,
@@ -940,6 +985,8 @@
     }, report);
     const meets = (snapshot) => {
       if (target.criterion === 'profit') return snapshot.afterTaxProfit >= target.profit;
+      // 자기자본이 0 이하인 저입찰가 구간은 분모가 0이므로 수익률 대신 세후수익 부호로 판정한다.
+      // (실제 입력 입찰가에서 자기자본 0 이하이면 computePlan에서 최대 응찰가를 아예 차단한다.)
       if (snapshot.requiredCash <= 0) return snapshot.afterTaxProfit >= 0;
       return snapshot.afterTaxProfit >= (target.roi / 100) * snapshot.requiredCash;
     };
@@ -1080,7 +1127,7 @@
         ...(sale.price > 0 ? { expectedSalePrice: String(sale.price) } : {}),
       };
       const rowSnapshot = computeCoreSnapshot(rowPlan, report);
-      const meetsTarget = sale.price > 0 && (target.criterion === 'profit'
+      const meetsTarget = sale.price > 0 && rowSnapshot.roiAvailable && (target.criterion === 'profit'
         ? rowSnapshot.afterTaxProfit >= target.profit
         : (rowSnapshot.requiredCash > 0 && rowSnapshot.afterTaxProfit >= (target.roi / 100) * rowSnapshot.requiredCash));
       return {
@@ -1091,7 +1138,8 @@
         buildingVat: rowSnapshot.buildingVat,
         totalCost: rowSnapshot.totalCost,
         afterTaxProfit: rowSnapshot.afterTaxProfit,
-        profitAvailable: sale.price > 0,
+        profitAvailable: sale.price > 0 && rowSnapshot.roiAvailable,
+        roiAvailable: rowSnapshot.roiAvailable,
         roi: rowSnapshot.roi,
         meetsTarget,
         isPlanned: plannedBid > 0 && Math.abs(bid - plannedBid) < 1000,
@@ -1161,6 +1209,9 @@
 
   function maxBidMessage(maxBid, targetSalePrice, source) {
     if (!maxBid) return '목표 매도가(또는 예상 매도가)를 입력하면 최대 응찰가를 역산합니다.';
+    if (maxBid.blocked) {
+      return '자기자본 0원 이하 — 대출이 총투입자금 이상이므로 수익률·최대 응찰가를 산출할 수 없습니다. 대출 한도 또는 입찰가를 다시 확인하세요.';
+    }
     if (!maxBid.feasible) {
       return '응찰가 0원에서도 목표 수익에 못 미칩니다. 매도가·수수료·인수금액·보유비용을 다시 점검하세요.';
     }
@@ -1177,21 +1228,42 @@
     const targetSale = effectiveTargetSalePrice(plan, snapshot.expectedSalePrice, tradeSuggestion);
     const target = resolveTarget(plan);
     let maxBid = null;
-    if (targetSale.price > 0) {
+    if (snapshot.equityCollapsed) {
+      // 자기자본 0원 이하에서는 목표 수익률 역산(최대 응찰가 추천)을 막는다.
+      maxBid = {
+        feasible: false,
+        blocked: true,
+        blockedReason: 'equity_collapsed',
+        amount: 0,
+        salePrice: targetSale.price,
+        criterion: target.criterion,
+        targetRoi: target.roi,
+        targetProfit: target.profit,
+        afterTaxProfit: snapshot.afterTaxProfit,
+        roi: 0,
+        requiredCash: snapshot.requiredCash,
+        acquisitionTax: snapshot.acquisitionTax,
+        totalTax: snapshot.totalTax,
+        totalCost: snapshot.totalCost,
+        message: `자기자본 0원 이하 — 수익률·최대 응찰가 산출 불가 (대출 ${won(snapshot.loanAmount)} ≥ 총투입자금 ${won(snapshot.totalBurden)} · 입찰보증금 ${won(snapshot.bidDeposit)}은 입찰 시 별도 현금 필요)`,
+      };
+    } else if (targetSale.price > 0) {
       maxBid = solveMaxBid(plan, report, targetSale.price, target);
       if (maxBid.feasible && snapshot.minBid > 0 && maxBid.amount < snapshot.minBid) {
         // 역산한 최대 응찰가가 최저매각가격보다 낮으면 실제로 입찰 가능한 구간이 없다.
         maxBid.feasible = false;
         maxBid.belowMinBid = true;
         maxBid.message = `목표 수익을 만족하면서 최저매각가격 ${won(snapshot.minBid)} 이상으로 입찰할 수 있는 구간이 없습니다(역산가 ${won(maxBid.amount)} < 최저가).`;
+      } else if (maxBid.blocked) {
+        maxBid.message = maxBidMessage(maxBid, targetSale.price, targetSale.source);
       } else {
         maxBid.message = maxBidMessage(maxBid, targetSale.price, targetSale.source);
       }
     }
     let breakEvenBid = null;
-    if (targetSale.price > 0 && snapshot.plannedBid) {
+    if (!snapshot.equityCollapsed && targetSale.price > 0 && snapshot.plannedBid) {
       const breakEven = solveMaxBid(plan, report, targetSale.price, { criterion: 'profit', profit: 0, roi: 0 });
-      breakEvenBid = breakEven.feasible ? breakEven.amount : null;
+      breakEvenBid = breakEven.feasible && !breakEven.blocked ? breakEven.amount : null;
     }
     const breakEvenSalePriceSolved = solveBreakEvenSalePrice(plan, report);
 
@@ -1324,6 +1396,16 @@
       };
     }
     const basisPrice = expected > 0 ? expected : target;
+    if (snapshot?.equityCollapsed && snapshot?.plannedBid && basisPrice > 0) {
+      return {
+        available: false,
+        value: '산출 불가',
+        basis: '자기자본 0원 이하',
+        note: `자기자본 0원 이하 — 수익률 산출 불가 · 대출 ${won(snapshot.loanAmount)} ≥ 총투입자금 ${won(snapshot.totalBurden)} · 입찰보증금 ${won(snapshot.bidDeposit)}은 입찰 시 별도 현금 필요 · 보유이자: 세법상 필요경비 불산입(현금 지출에만 반영)`,
+        negative: false,
+        grade: null,
+      };
+    }
     if (!(basisPrice > 0) || !snapshot?.plannedBid) {
       return {
         available: false,
@@ -1341,9 +1423,9 @@
     if (!(requiredCash > 0) || !Number.isFinite(Number(ref.roi))) {
       return {
         available: false,
-        value: '계산 불가',
-        basis: '투입 현금 0원 이하',
-        note: '입찰가·대출 조건을 다시 확인하세요.',
+        value: '산출 불가',
+        basis: '자기자본 0원 이하',
+        note: `자기자본 0원 이하 — 수익률·최대 응찰가 산출 불가 · 입찰보증금 ${won(ref.bidDeposit)}은 입찰 시 별도 현금 필요 · 보유이자: 세법상 필요경비 불산입(현금 지출에만 반영)`,
         negative: false,
         grade: null,
       };
@@ -1445,6 +1527,15 @@
     setText(card, 'prepaymentPenalty', won(snapshot.prepaymentPenalty));
     setText(card, 'totalAcquisitionCost', won(snapshot.totalAcquisitionCost));
     setText(card, 'requiredCash', snapshot.hasPlannedBid ? won(snapshot.requiredCash) : '-');
+    setText(card, 'equityConflictWarning', snapshot.equityCollapsed
+      ? `⚠ 자기자본 0원 이하 — 대출 반영액 ${won(snapshot.loanAmount)} ≥ 총투입자금 ${won(snapshot.totalBurden)}. 수익률·최대 응찰가 산출 불가. 입찰보증금 ${won(snapshot.bidDeposit)}은 입찰 시 별도 현금이 필요합니다.`
+      : '');
+    setText(card, 'holdingInterestNoteSummary', snapshot.isDealerMode
+      ? '보유이자: 매매사업자 사업소득 필요경비로 반영(현금 지출에도 반영)'
+      : `보유이자: 세법상 필요경비 불산입(현금 지출에만 반영) · 보유기간 이자 ${won(snapshot.holdingInterest)}은 총비용·세후수익에만 반영`);
+    setText(card, 'holdingInterestNote', snapshot.isDealerMode
+      ? '보유이자: 매매사업자 사업소득 필요경비로 반영(현금 지출에도 반영)'
+      : '보유이자: 세법상 필요경비 불산입(현금 지출에만 반영)');
     setText(card, 'capitalGainAcquisitionPrice', won(snapshot.capitalGainAcquisitionPrice));
     setText(card, 'preTaxProfit', snapshot.expectedSalePrice ? won(snapshot.preTaxProfit) : '-');
     setText(card, 'deductibleCost', won(snapshot.deductibleCost));
@@ -1489,7 +1580,7 @@
     setText(card, 'annualRentNet', snapshot.monthlyRent ? won(snapshot.annualRentNet) : '-');
     setText(card, 'rentNetInvestment', snapshot.monthlyRent ? won(snapshot.rentNetInvestment) : '-');
     setText(card, 'rentYield', snapshot.monthlyRent && snapshot.rentNetInvestment ? percent(snapshot.rentYield) : '-');
-    setText(card, 'roi', snapshot.belowMinBid ? '입찰 불가' : (snapshot.expectedSalePrice && snapshot.requiredCash ? percent(snapshot.roi) : '-'));
+    setText(card, 'roi', snapshot.belowMinBid ? '입찰 불가' : (snapshot.equityCollapsed ? '산출 불가' : (snapshot.expectedSalePrice && snapshot.requiredCash ? percent(snapshot.roi) : '-')));
     const highlight = roiHighlightOf(snapshot, plan, report);
     setText(card, 'roiHighlight', highlight.value);
     setText(card, 'roiBasis', highlight.basis);
@@ -1510,15 +1601,17 @@
     });
 
     const maxBid = snapshot.maxBid;
-    const maxBidLabel = snapshot.inheritedUnconfirmed ? '최대 응찰가(참고값 · 가정 시뮬레이션)' : '최대 응찰가(진입 가능)';
+    const maxBidLabel = snapshot.equityCollapsed
+      ? '최대 응찰가(산출 불가)'
+      : (snapshot.inheritedUnconfirmed ? '최대 응찰가(참고값 · 가정 시뮬레이션)' : '최대 응찰가(진입 가능)');
     setText(card, 'maxBidLabel', maxBidLabel);
-    setText(card, 'maxBidAmount', maxBid && maxBid.feasible ? won(maxBid.amount) : (maxBid ? (maxBid.belowMinBid ? '가능한 입찰 구간 없음' : '목표 미달') : '-'));
+    setText(card, 'maxBidAmount', maxBid && maxBid.feasible ? won(maxBid.amount) : (maxBid ? (maxBid.blocked ? '산출 불가' : (maxBid.belowMinBid ? '가능한 입찰 구간 없음' : '목표 미달')) : '-'));
     setText(card, 'maxBidCriterion', maxBid
-      ? (maxBid.criterion === 'profit' ? `최소 세후 순수익 ${won(maxBid.targetProfit)}` : `세후 수익률 ${Number(maxBid.targetRoi).toFixed(1)}%`)
+      ? (maxBid.blocked ? '산출 불가 — 자기자본 0원 이하' : (maxBid.criterion === 'profit' ? `최소 세후 순수익 ${won(maxBid.targetProfit)}` : `세후 수익률 ${Number(maxBid.targetRoi).toFixed(1)}%`))
       : '-');
     setText(card, 'maxBidSource', snapshot.targetSalePrice > 0 ? `${snapshot.targetSalePriceSource} ${won(snapshot.targetSalePrice)}` : '목표 매도가 없음');
-    setText(card, 'maxBidResultProfit', maxBid ? won(maxBid.afterTaxProfit) : '-');
-    setText(card, 'maxBidResultRoi', maxBid && maxBid.requiredCash ? percent(maxBid.roi) : '-');
+    setText(card, 'maxBidResultProfit', maxBid && !maxBid.blocked ? won(maxBid.afterTaxProfit) : '-');
+    setText(card, 'maxBidResultRoi', maxBid && !maxBid.blocked && maxBid.requiredCash ? percent(maxBid.roi) : '-');
     const maxBidNoteText = maxBid ? maxBid.message : '목표 매도가(또는 예상 매도가)를 입력하면 최대 응찰가를 역산합니다.';
     setText(card, 'maxBidNote', snapshot.inheritedUnconfirmed ? `[가정 시뮬레이션 · ${inheritedAssumptionText(snapshot)}] ${maxBidNoteText}` : maxBidNoteText);
     setText(card, 'confirmationWarning', snapshot.inheritedUnconfirmed
@@ -1578,6 +1671,7 @@
         <p data-bid-plan="roiHighlightNote">목표 매도가·예상 매도가를 입력하거나 실거래가를 조회하면 세후 기준 수익률을 계산합니다.</p>
       </div>
       <p class="v2-note">입찰가, 대출, 보유비용, 매도비용을 넣어 필요 현금과 세후수익을 참고 계산합니다. 목표 매도가와 목표 수익을 넣으면 최대 응찰가를 역산합니다.</p>
+      <p class="v2-note v2-bid-conflict-warning" data-bid-plan="equityConflictWarning" style="color:#b42318;font-weight:850;"></p>
       <p class="v2-note v2-bid-confirm-warning" data-bid-plan="confirmationWarning" style="color:#9a6700;font-weight:800;"></p>
       <div class="v2-form-block v2-bid-entry-block">
         <h4>입찰가</h4>
@@ -1635,6 +1729,7 @@
       <div class="v2-form-block v2-bid-summary-block">
         <h4>핵심 계산 결과</h4>
         <p class="v2-note" data-bid-plan="profitSaleBasis">-</p>
+        <p class="v2-note" data-bid-plan="holdingInterestNoteSummary">보유이자: 세법상 필요경비 불산입(현금 지출에만 반영)</p>
         <div class="v2-grid four">
           <div class="v2-info-box"><span>필요 현금</span><strong data-bid-plan="requiredCash">0원</strong></div>
           <div class="v2-info-box"><span>입찰보증금</span><strong data-bid-plan="deposit">0원</strong><small data-bid-plan="depositNote">최저매각가격 기준 · 10%</small></div>
@@ -1712,13 +1807,15 @@
         <summary class="v2-bid-toggle">상세 계산값 보기</summary>
         <div class="v2-grid four v2-bid-detail-kpis">
         <div class="v2-info-box"><span>보유기간 이자</span><strong data-bid-plan="holdingInterest">0원</strong></div>
+        <div class="v2-info-box"><span>보유이자 처리</span><strong style="font-size:12px;line-height:1.45">세법상 필요경비 불산입(현금 지출에만 반영)</strong></div>
         <div class="v2-info-box"><span>최저가 / 감정가 대비</span><strong><span data-bid-plan="minRate">-</span> / <span data-bid-plan="appraisedRate">-</span></strong></div>
         <div class="v2-info-box"><span>과세표준 참고</span><strong data-bid-plan="taxableBase">0원</strong></div>
         <div class="v2-info-box"><span>세금 참고액</span><strong data-bid-plan="totalTax">0원</strong></div>
       </div>
+      <p class="v2-note" data-bid-plan="holdingInterestNote">보유이자: 세법상 필요경비 불산입(현금 지출에만 반영)</p>
       <div class="v2-grid four">
         <div class="v2-info-box"><span>세전수익(양도차익)</span><strong data-bid-plan="preTaxProfit">-</strong></div>
-        <div class="v2-info-box"><span>비용처리금액</span><strong data-bid-plan="deductibleCost">0원</strong></div>
+        <div class="v2-info-box"><span>양도세 필요경비(공제 가능)</span><strong data-bid-plan="deductibleCost">0원</strong></div>
         <div class="v2-info-box"><span>손익분기 매도가</span><strong data-bid-plan="breakEvenSalePrice">-</strong></div>
         <div class="v2-info-box"><span>월평균 보유비용</span><strong data-bid-plan="holdingMonthlyCost">0원</strong></div>
       </div>

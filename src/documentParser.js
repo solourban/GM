@@ -259,6 +259,16 @@ function extractItemType(text) {
   return ITEM_TYPES.find((type) => source.includes(type)) || '';
 }
 
+// 물건번호(문서의 물건번호 / mokmulSer·maemulSer)는 같은 사건 다물건에서 문서가 어느 호실인지
+// 구분하는 핵심 식별자다. 문서에 없으면 ''를 돌려주고 자동 연결을 막는다.
+function extractItemNo(text) {
+  const source = String(text || '');
+  const match = source.match(/(?:물건\s*번호|mokmulSer|maemulSer)\s*[:：]?\s*제?\s*(\d{1,3})\s*번?/i);
+  if (!match) return '';
+  const normalized = String(Number(match[1]));
+  return /^\d{1,3}$/.test(normalized) ? normalized : '';
+}
+
 function parseAuctionDocument(text, options = {}) {
   const source = clean(String(text || ''));
   const filename = clean(options.filename || '').slice(0, 120);
@@ -268,6 +278,7 @@ function parseAuctionDocument(text, options = {}) {
   const court = detectCourt(source);
   const address = extractAddress(source);
   const itemType = extractItemType(source);
+  const itemNo = extractItemNo(source);
   const appraisal = extractLabeledMoney(source, ['감정평가액', '감정가액', '감정가']);
   const minBid = extractLabeledMoney(source, ['최저매각가격', '최저매각가', '최저가']);
   const saleDate = extractLabeledDate(source, ['매각기일', '매각 기일']);
@@ -289,9 +300,11 @@ function parseAuctionDocument(text, options = {}) {
     source: options.source || 'document',
     caseNo,
     court,
+    selectedItemNo: itemNo,
     basic: {
       '사건번호': caseNo,
       '법원': court,
+      '물건번호': itemNo,
       '소재지': address,
       '물건종별': itemType,
       '감정평가액': appraisal ? String(appraisal) : '',
@@ -325,6 +338,7 @@ function parseAuctionDocument(text, options = {}) {
       filename,
       caseNo,
       court,
+      itemNo,
       address,
       itemType,
       appraisal,

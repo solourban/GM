@@ -149,7 +149,7 @@
   }
 
   function emptyTenant() {
-    return { name: '', moveIn: '', fixed: '', deposit: '' };
+    return { name: '', moveIn: '', fixed: '', deposit: '', dividendClaim: '', claimDate: '', claimDeadlineMet: '', daehangDate: '' };
   }
 
   // 물건번호별 체험 시나리오(입력값·확인 상태)를 분리해 둔다.
@@ -158,7 +158,7 @@
     if (no === '2') {
       return {
         malso: { date: '2024.03.15', type: '근저당권', holder: '샘플은행', amount: '120,000,000' },
-        tenants: [{ name: '샘플 임차인', moveIn: '2022.11.20', fixed: '2022.11.21', deposit: '260,000,000' }],
+        tenants: [{ name: '샘플 임차인', moveIn: '2022.11.20', fixed: '2022.11.21', deposit: '260,000,000', dividendClaim: '있음', claimDate: '2024.04.10', claimDeadlineMet: '충족', daehangDate: '' }],
         specials: [],
         specReview: { occupants: [], specialRights: [], takeoverNotes: [] },
         confirmations: { officialDocs: true, tenants: true, specials: true },
@@ -225,6 +225,9 @@
     state.fetchBlocked = false;
     state.interestedExpanded = false;
     state.manual = sampleManual(item.itemNo);
+    // 샘플 데이터의 귀속 키를 샘플 물건으로 표시해 실제 사건 저장소로 새는 것을 막는다.
+    state.__caseDataKey = window.__auctionCaseScope?.currentCaseKey?.() || '';
+    state.__caseDataIsSample = true;
     state.step2Visible = true;
     state.report = null;
     state.reportAt = '';

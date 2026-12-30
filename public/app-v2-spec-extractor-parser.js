@@ -6,6 +6,11 @@
     moveIn: '',
     fixed: '',
     claimDate: '',
+    claimDeadline: '',
+    claimDeadlineMet: '',
+    dividendClaim: '',
+    daehangDate: '',
+    occupancyDate: '',
     deposit: '',
     rent: '',
     occupiedPart: '',
@@ -13,9 +18,14 @@
   const OCCUPANT_LABELS = Object.freeze([
     { key: 'tenantName', pattern: '임차인(?:명)?' },
     { key: 'occupantName', pattern: '점유자(?:명)?' },
+    { key: 'claimDeadlineMet', pattern: '배당요구\\s*종기\\s*충족(?:\\s*여부)?|종기\\s*충족(?:\\s*여부)?' },
+    { key: 'claimDeadline', pattern: '배당요구\\s*종기(?:일)?|배당요구의\\s*종기' },
+    { key: 'claimDate', pattern: '배당요구일(?:자)?' },
+    { key: 'dividendClaim', pattern: '배당요구\\s*여부|배당요구' },
+    { key: 'daehangDate', pattern: '대항력\\s*발생일(?:자)?|대항력\\s*취득일' },
+    { key: 'occupancyDate', pattern: '점유\\s*개시일(?:자)?' },
     { key: 'moveIn', pattern: '전입일(?:자)?' },
     { key: 'fixed', pattern: '확정일자' },
-    { key: 'claimDate', pattern: '배당요구일(?:자)?' },
     { key: 'deposit', pattern: '보증금' },
     { key: 'rent', pattern: '차임|월세' },
     { key: 'occupiedPart', pattern: '점유부분' },
@@ -40,7 +50,7 @@
     '채권최고액',
   ].join('|');
   const UNKNOWN_PATTERN = /^(?:없음|해당\s*없음|해당없음|미상|불명|-+)$/;
-  const DATE_FIELDS = new Set(['moveIn', 'fixed', 'claimDate']);
+  const DATE_FIELDS = new Set(['moveIn', 'fixed', 'claimDate', 'claimDeadline', 'daehangDate', 'occupancyDate']);
   const MONEY_FIELDS = new Set(['deposit', 'rent']);
   const IDENTITY_FIELDS = new Set(['tenantName', 'occupantName']);
 
@@ -177,8 +187,28 @@
     });
   }
 
+  function normalizeDividendClaimValue(text) {
+    const value = String(text ?? '').replace(/\s+/g, ' ').trim();
+    if (!value) return '';
+    if (/^(?:없음|미신청|아니오|아니요|무|no|n|false|0)$/i.test(value) || /배당요구[^.\n]{0,12}(?:없음|하지\s*않|미신청|안\s*함)/.test(value)) return '없음';
+    if (/^(?:있음|신청|완료|유|예|yes|y|true|1)$/i.test(value) || /배당요구[^.\n]{0,12}(?:있음|신청|완료|함)/.test(value)) return '있음';
+    if (/^미확인$/.test(value)) return '미확인';
+    return '';
+  }
+
+  function normalizeDeadlineMetValue(text) {
+    const value = String(text ?? '').replace(/\s+/g, ' ').trim();
+    if (!value) return '';
+    if (/미충족|경과|지남|넘김|종기\s*후|기한\s*후|기한\s*경과/.test(value)) return '미충족';
+    if (/충족|이내|기한\s*내|종기\s*내|기한\s*준수/.test(value)) return '충족';
+    if (/^미확인$/.test(value)) return '미확인';
+    return '';
+  }
+
   function normalizeOccupantValue(key, rawValue) {
     const text = String(rawValue ?? '').replace(/\s+/g, ' ').trim();
+    if (key === 'dividendClaim') return normalizeDividendClaimValue(text);
+    if (key === 'claimDeadlineMet') return normalizeDeadlineMetValue(text);
     if (!text || UNKNOWN_PATTERN.test(text)) return '';
     if (DATE_FIELDS.has(key)) return normalizeDate(text);
     if (MONEY_FIELDS.has(key)) return normalizeMoney(text);
@@ -213,6 +243,11 @@
 
   function finalizeOccupant(candidate) {
     if (!candidate) return null;
+    // 배당요구일과 배당요구종기가 모두 있으면 종기 충족 여부를 자동 판정한다.
+    if (candidate.values.claimDate && candidate.values.claimDeadline && !candidate.values.claimDeadlineMet) {
+      candidate.values.claimDeadlineMet = candidate.values.claimDate <= candidate.values.claimDeadline ? '충족' : '미충족';
+      candidate.confidence.claimDeadlineMet = 'derived';
+    }
     const hasValue = Object.values(candidate.values).some((value) => value !== '');
     if (!hasValue) return null;
     const identity = JSON.stringify(candidate.values);
@@ -247,6 +282,18 @@
       }
       if (!current) return;
       addOccupantFields(current, fields);
+      // 라벨 형태가 아닌 문장형 배당요구 여부("배당요구 없음" 등)도 후보에 반영한다.
+      if (!current.values.dividendClaim) {
+        if (/배당요구[^.\n]{0,12}(?:없음|하지\s*않|미신청|안\s*함)/.test(line.text)) {
+          current.values.dividendClaim = '없음';
+          current.confidence.dividendClaim = 'explicit';
+          current.evidence.push(lineEvidence(line, '배당요구'));
+        } else if (/배당요구[^.\n]{0,12}(?:있음|신청|완료|함)/.test(line.text)) {
+          current.values.dividendClaim = '있음';
+          current.confidence.dividendClaim = 'explicit';
+          current.evidence.push(lineEvidence(line, '배당요구'));
+        }
+      }
     });
     flush();
     return candidates;
@@ -324,6 +371,7 @@
     return {
       version: 1,
       rawHash: stableHash(rawText),
+      context: { claimDeadline: '' },
       candidates: {
         occupants: [],
         specialRights: [],
@@ -341,6 +389,11 @@
     };
   }
 
+  function extractContext(rawText) {
+    const match = String(rawText || '').match(/(?:배당요구\s*(?:의\s*)?종기(?:일)?|배당요구종기)\s*[:：]?\s*(\d{4}[.\-/]?\s*\d{1,2}[.\-/]?\s*\d{1,2})/);
+    return { claimDeadline: match ? normalizeDate(match[1]) : '' };
+  }
+
   function parse(value) {
     const rawText = String(value ?? '');
     if (!rawText.trim()) return emptyResult(rawText, { code: 'empty_text' }, false);
@@ -354,13 +407,25 @@
 
     const lines = splitLines(rawText);
     const warnings = [];
-    const occupants = dedupe(extractOccupants(lines), 'duplicate_occupant_removed', warnings);
+    const context = extractContext(rawText);
+    const occupants = dedupe(extractOccupants(lines), 'duplicate_occupant_removed', warnings).map((candidate) => {
+      if (context.claimDeadline && candidate.values.claimDate && !candidate.values.claimDeadline) {
+        candidate.values.claimDeadline = context.claimDeadline;
+        candidate.confidence.claimDeadline = 'context';
+        if (!candidate.values.claimDeadlineMet) {
+          candidate.values.claimDeadlineMet = candidate.values.claimDate <= context.claimDeadline ? '충족' : '미충족';
+          candidate.confidence.claimDeadlineMet = 'derived';
+        }
+      }
+      return candidate;
+    });
     const specialRights = dedupe(extractSpecialRights(lines), 'duplicate_special_right_removed', warnings);
     const takeoverPhrases = dedupe(extractTakeoverPhrases(lines), 'duplicate_takeover_phrase_removed', warnings);
 
     return {
       version: 1,
       rawHash: stableHash(rawText),
+      context,
       candidates: {
         occupants,
         specialRights,

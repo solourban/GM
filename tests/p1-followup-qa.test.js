@@ -97,7 +97,7 @@ async function main() {
   assert.ok(Number.isFinite(plan3.roi), '수익률 수치 계산은 유지');
   assert.ok(plan3.maxBid && Number.isFinite(plan3.maxBid.amount), '최대 응찰가 숫자 계산은 유지');
   assert.strictEqual(plan3.profitGrade, null, '미확인 항목이 있으면 수익 등급(우수·양호 등) 없음');
-  assert.strictEqual(plan3.maxBid.amount, 304_536_380, '샘플 3번 최대 응찰가 숫자(가정 시뮬레이션)');
+  assert.strictEqual(plan3.maxBid.amount, 295_450_049, '샘플 3번 최대 응찰가 숫자(가정 시뮬레이션 · 보유이자 필요경비 불산입 반영)');
   assert.ok(plan3.message.includes('가정 시뮬레이션'), '가정 시뮬레이션 안내 유지');
   assert.ok(plan3.message.includes('추천 등급 아님'), '추천 등급 아님 명시');
   assert.ok(plan3.message.includes('인수금액을 0원으로 가정'), '인수 0원 가정 명시');

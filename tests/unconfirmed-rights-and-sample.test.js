@@ -87,7 +87,7 @@ const dangerConfirmed = analyzer.analyzeCase({
   },
   manual: {
     malso: { date: '2024.03.15', type: '근저당권', holder: '샘플은행', amount: '120,000,000' },
-    tenants: [{ name: '샘플 임차인', moveIn: '2022.11.20', fixed: '2022.11.21', deposit: '260,000,000' }],
+    tenants: [{ name: '샘플 임차인', moveIn: '2022.11.20', fixed: '2022.11.21', deposit: '260,000,000', dividendClaim: '있음', claimDeadlineMet: '충족' }],
     specials: [],
     confirmations: { officialDocs: true, tenants: true, specials: true },
   },
@@ -226,7 +226,7 @@ assert.ok(externalChecklistSource.includes("return itemNo ? `${base}#${itemNo}` 
 assert.ok(locationSource.includes("return itemNo ? `${base}#${itemNo}` : base;"), '입지 캐시 키 물건번호 분리');
 assert.ok(copySummarySource.includes("+ (itemNo ? `#${itemNo}` : '')"), '복사요약 입찰표 키 물건번호 분리');
 assert.ok(copySummarySource.includes("`${DATE_CANDIDATE_MEMO_PREFIX}${itemNo ? `${base}#${itemNo}` : base}`"), '복사요약 메모 키 물건번호 분리');
-assert.ok(persistSource.includes('if (s.raw?.sample) return;'), 'persist: 샘플은 저장하지 않는다');
+assert.ok(persistSource.includes('if (s.raw?.sample || s.__caseDataIsSample) return;'), 'persist: 샘플은 저장하지 않는다');
 assert.ok(caseResetSource.includes('if (s.raw.sample) {') && caseResetSource.includes('sessionStorage.setItem(ACTIVE_CASE_SESSION_KEY, identity.key);'), 'case-reset: 샘플은 저장 전환을 건너뛰면서 active-case-key는 현재 물건(#N) 키로 맞춘다');
 console.log('✓ 저장 키 물건번호 분리·안내 문구·샘플 저장 분리');
 
@@ -462,7 +462,7 @@ global.fetch = async (url) => {
   const coreP0 = read('public/app-v2-core.js');
   const docAnalyzeP0 = read('public/app-v2-doc-analyze.js');
   assert.ok(coreP0.includes('function documentRelation(payload)') && coreP0.includes("if (relation === 'matched' && currentIsSample) relation = 'current_is_sample';"), '문서 연결 확인 로직');
-  assert.ok(coreP0.includes("const applyToCurrent = relation.relation === 'matched' && options.relationConfirmed === true && options.forceSeparate !== true;"), '일치+명시적 반영일 때만 현재 물건 적용');
+  assert.ok(coreP0.includes("const manualItemConfirmed = relation.relation === 'item_missing'") && coreP0.includes("const applyToCurrent = (relation.relation === 'matched' || manualItemConfirmed)"), '일치(또는 물건번호 누락 시 사용자 직접 확인)+명시적 반영일 때만 현재 물건 적용');
   assert.ok(coreP0.includes('function resetManualForDocument()') && coreP0.includes('resetManualForDocument();\n      normalizeManual();\n      prefillManualFromDocument(parsedRaw, { onlyEmpty: false });'), '별도 문서 사건은 현재 입력값을 비우고 문서 추출값만 사용');
   assert.ok(coreP0.includes('sample: false,') && coreP0.includes('selectedItemNo: docItemNo,'), '문서 사건은 샘플 플래그 제거·물건번호 기본 1');
   assert.ok(coreP0.includes('priceAssumed: !(Number(minBid) > 0) && !(Number(appraisal) > 0)') || read('src/analyzer.js').includes('priceAssumed:'), '가격 미확인 문서는 가정치 사용 표시');

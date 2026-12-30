@@ -76,10 +76,14 @@
       moveIn: normalizeDate(tenant?.moveIn),
       fixed: normalizeDate(tenant?.fixed),
       deposit: clean(tenant?.deposit),
-    })) : [{ name: '', moveIn: '', fixed: '', deposit: '' }];
+      dividendClaim: clean(tenant?.dividendClaim),
+      claimDate: normalizeDate(tenant?.claimDate),
+      claimDeadlineMet: clean(tenant?.claimDeadlineMet),
+      daehangDate: normalizeDate(tenant?.daehangDate),
+    })) : [{ name: '', moveIn: '', fixed: '', deposit: '', dividendClaim: '', claimDate: '', claimDeadlineMet: '', daehangDate: '' }];
 
     if (!s.manual.tenants.length) {
-      s.manual.tenants = [{ name: '', moveIn: '', fixed: '', deposit: '' }];
+      s.manual.tenants = [{ name: '', moveIn: '', fixed: '', deposit: '', dividendClaim: '', claimDate: '', claimDeadlineMet: '', daehangDate: '' }];
     }
 
     s.manual.specials = Array.isArray(s.manual.specials) ? s.manual.specials.map((special) => ({
@@ -91,7 +95,7 @@
   }
 
   function tenantHasAnyValue(tenant) {
-    return [tenant?.name, tenant?.moveIn, tenant?.fixed, tenant?.deposit].some(clean);
+    return [tenant?.name, tenant?.moveIn, tenant?.fixed, tenant?.deposit, tenant?.dividendClaim, tenant?.claimDate, tenant?.claimDeadlineMet, tenant?.daehangDate].some(clean);
   }
 
   function filledTenants() {
@@ -119,6 +123,8 @@
       if (hasIdentity && !clean(tenant.moveIn)) errors.push(`${label} 전입일을 입력해주세요.`);
       else if (tenant.moveIn && !isValidDate(tenant.moveIn)) errors.push(`${label} 전입일 형식이 올바르지 않습니다. 예: 2023.01.15 또는 20230115`);
       if (tenant.fixed && !isValidDate(tenant.fixed)) errors.push(`${label} 확정일자 형식이 올바르지 않습니다. 예: 2023.01.16 또는 20230116`);
+      if (tenant.claimDate && !isValidDate(tenant.claimDate)) errors.push(`${label} 배당요구일 형식이 올바르지 않습니다. 예: 2024.04.10 또는 20240410`);
+      if (tenant.daehangDate && !isValidDate(tenant.daehangDate)) errors.push(`${label} 대항력 발생일 형식이 올바르지 않습니다. 예: 2022.11.20 또는 20221120`);
       if (!parseMoney(tenant.deposit)) warnings.push(`${label} 보증금이 없거나 0원입니다. 인수금액 계산이 제한될 수 있습니다.`);
     });
 
@@ -238,7 +244,7 @@
     if (!s?.manual) return;
     normalizeManual();
     const nonEmpty = filledTenants();
-    s.manual.tenants = nonEmpty.length ? nonEmpty : [{ name: '', moveIn: '', fixed: '', deposit: '' }];
+    s.manual.tenants = nonEmpty.length ? nonEmpty : [{ name: '', moveIn: '', fixed: '', deposit: '', dividendClaim: '', claimDate: '', claimDeadlineMet: '', daehangDate: '' }];
   }
 
   document.addEventListener('click', (event) => {

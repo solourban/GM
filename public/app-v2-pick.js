@@ -224,6 +224,7 @@
     const unknownRights = rights.filter((r) => r?.status !== '소멸' && r?.status !== '인수');
     const daehangTenants = tenants.filter((t) => t?.daehang === '있음');
     const unknownTenants = tenants.filter((t) => t?.daehang === '확인필요' || t?.daehang === '?');
+    const unclearDividendTenants = tenants.filter((t) => t?.dividendUnclear === true || t?.inheritanceStatus === 'unclear' || t?.dividendStatus === '불명확');
     const specialRights = rights.filter((r) => /유치권|법정지상권|분묘기지권/.test(clean(r?.type)));
     const hasMalso = Boolean(report.malso);
     const zeroDepositTenants = tenants.filter((t) => !Number(t?.deposit || 0));
@@ -243,6 +244,7 @@
       && unknownRights.length === 0
       && daehangTenants.length === 0
       && unknownTenants.length === 0
+      && unclearDividendTenants.length === 0
       && specialRights.length === 0
       && zeroDepositTenants.length === 0;
     if (isClean && confirmed) {
@@ -270,6 +272,7 @@
     if (daehangTenants.length) parts.push(`대항력 임차인 ${daehangTenants.length}명 · 보증금 인수 가능`);
     if (inheritRights.length) parts.push(`선순위 인수 가능 권리 ${inheritRights.length}건`);
     if (unknownTenants.length) parts.push(`임차인 대항력 확인 필요 ${unknownTenants.length}명`);
+    if (unclearDividendTenants.length) parts.push(`임차인 배당요구·종기·대항력 미확인 ${unclearDividendTenants.length}명 — 미확인/인수 가능성 확인 필요`);
     if (unknownRights.length) parts.push(`권리 판단 불가 ${unknownRights.length}건`);
     if (zeroDepositTenants.length && !daehangTenants.length) parts.push(`보증금 미입력 임차인 ${zeroDepositTenants.length}명`);
     if (inheritedTotal > 0 && !inheritRights.length && !daehangTenants.length) parts.push(`인수 추정 ${formatKoreanMoney(inheritedTotal)}`);

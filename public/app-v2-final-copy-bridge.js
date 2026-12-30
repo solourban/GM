@@ -96,6 +96,7 @@
 
   function inheritedText(report) {
     const inherited = numberValue(report?.inherited?.total);
+    if (report?.inherited?.status === 'unclear') return inherited > 0 ? `미확인/인수 가능성 확인 필요 (${money(inherited)} 가능)` : '미확인/인수 가능성 확인 필요';
     if (report?.confirmation?.confirmed === true) return money(inherited);
     return inherited > 0 ? `${money(inherited)} (입력 기준 · 미확인 항목 있음)` : '미확인';
   }

@@ -30,7 +30,7 @@
   function fromSource(source = {}) {
     const court = normalizeCourt(source.court || source['법원'] || '');
     const caseNo = normalizeCaseNo(source.caseNo || source['사건번호'] || '', source.year || '');
-    const itemNo = normalizeItemNo(source.itemNo || source['물건번호'] || source.selectedItemNo || '');
+    const itemNo = normalizeItemNo(source.itemNo || source.mokmulSer || source.maemulSer || source['물건번호'] || source.selectedItemNo || '');
     const key = court && caseNo ? `${court}:${caseNo}${itemNo ? `#${itemNo}` : ''}` : '';
     return { court, caseNo, itemNo, key };
   }
