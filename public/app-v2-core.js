@@ -261,27 +261,24 @@
       heroInner.appendChild(panels);
     }
     panels.innerHTML = `
-      <section class="v2-panel ${state.activeTab === 'pick' ? 'active' : ''}" data-panel="pick"><div class="v2-card"><div class="v2-card-head"><div><span class="v2-eyebrow">PICK</span><h3>오늘의 PICK</h3><p>권리클린과 시세·예상 수익률을 기준으로 내 분석·저장·일괄조회 후보 중 최대 5건을 골라 보여줍니다.</p></div></div></div></section>
+      <section class="v2-panel ${state.activeTab === 'pick' ? 'active' : ''}" data-panel="pick"><div class="v2-card"><div class="v2-card-head"><div><h3>오늘의 PICK</h3></div></div></div></section>
       <section class="v2-panel ${state.activeTab === 'search' ? 'active' : ''}" data-panel="search">
         <div class="v2-card">
           <div class="v2-entry-grid" id="v2EntryGrid" aria-label="시작 경로 선택">
             <button type="button" class="v2-entry-card" data-entry-path="region">
-              <span class="v2-entry-step">1 지역·조건으로 찾기</span>
-              <strong>매각기일·지역 조건으로 물건 찾기</strong>
-              <small>법원·기간·용도를 골라 입찰 전에 볼 물건 후보를 먼저 골라봅니다.</small>
+              <span class="v2-entry-step">지역·조건으로 찾기</span>
+              <strong>매각기일·지역으로 찾기</strong>
             </button>
             <button type="button" class="v2-entry-card is-current" data-entry-path="case">
-              <span class="v2-entry-step">2 사건번호로 검토하기</span>
-              <strong>사건번호로 바로 기본정보·권리 검토</strong>
-              <small>법원·연도·사건번호를 넣고 물건번호별 감정가·최저가·권리를 확인합니다.</small>
+              <span class="v2-entry-step">사건번호로 검토하기</span>
+              <strong>기본정보·권리 검토</strong>
             </button>
             <button type="button" class="v2-entry-card" data-entry-path="sample">
-              <span class="v2-entry-step">3 샘플 물건 체험</span>
-              <strong>결과물 먼저 체험하기</strong>
-              <small>실제 경매가 아닌 체험용 다물건 샘플로 물건번호 선택·권리분석·입찰가를 열어봅니다.</small>
+              <span class="v2-entry-step">샘플 물건 체험</span>
+              <strong>체험용 샘플 열기</strong>
             </button>
           </div>
-          <div class="v2-card-head"><div><span class="v2-eyebrow">Step 1</span><h3>물건 검색</h3><p>사건번호로 대법원 경매정보의 기본정보를 조회하거나, PDF·텍스트 문서로 바로 권리분석을 시작합니다.</p></div></div>
+          <div class="v2-card-head"><div><h3>물건 검색</h3></div></div>
           <div class="v2-search-mode" role="tablist" aria-label="분석 입력 방식">
             <button type="button" class="v2-search-mode-btn ${state.searchMode === 'lookup' ? 'active' : ''}" data-search-mode="lookup" role="tab" aria-selected="${state.searchMode === 'lookup' ? 'true' : 'false'}">사건번호 조회</button>
             <button type="button" class="v2-search-mode-btn ${state.searchMode === 'document' ? 'active' : ''}" data-search-mode="document" role="tab" aria-selected="${state.searchMode === 'document' ? 'true' : 'false'}">PDF·텍스트 분석</button>
@@ -295,16 +292,15 @@
             </div>
             <p id="v2CourtCoverageNote" class="v2-note" data-court-coverage>지원 법원 목록을 확인 중입니다.</p>
             <div id="v2FormMessage" class="v2-form-message"></div>
-            <p class="v2-note">Step 1 — 조회 결과는 아래 결과 영역에 고정 표시됩니다.</p>
           </div>
           <div class="v2-search-pane" data-search-pane="document" ${state.searchMode === 'lookup' ? 'hidden' : ''}>
             <div id="v2DocumentPane"></div>
           </div>
         </div>
       </section>
-      <section class="v2-panel ${state.activeTab === 'bulk' ? 'active' : ''}" data-panel="bulk"><div class="v2-card"><div class="v2-card-head"><div><span class="v2-eyebrow">Batch</span><h3>여러 사건 일괄조회</h3><p>기본 조회 안정화 이후 연결합니다.</p></div></div></div></section>
-      <section class="v2-panel ${state.activeTab === 'date' ? 'active' : ''}" data-panel="date"><div class="v2-card"><div class="v2-card-head"><div><span class="v2-eyebrow">Date</span><h3>매각기일 추천</h3><p>대법원 목록 API 검증 후 다시 연결합니다.</p></div></div></div></section>
-      <section class="v2-panel ${state.activeTab === 'saved' ? 'active' : ''}" data-panel="saved"><div class="v2-card"><div class="v2-card-head"><div><span class="v2-eyebrow">Saved</span><h3>저장 후보 TOP 5</h3><p>저장 구조 안정화 이후 연결합니다.</p></div></div></div></section>
+      <section class="v2-panel ${state.activeTab === 'bulk' ? 'active' : ''}" data-panel="bulk"><div class="v2-card"><div class="v2-card-head"><div><h3>여러 사건 일괄조회</h3></div></div></div></section>
+      <section class="v2-panel ${state.activeTab === 'date' ? 'active' : ''}" data-panel="date"><div class="v2-card"><div class="v2-card-head"><div><h3>매각기일 추천</h3></div></div></div></section>
+      <section class="v2-panel ${state.activeTab === 'saved' ? 'active' : ''}" data-panel="saved"><div class="v2-card"><div class="v2-card-head"><div><h3>저장 후보 TOP 5</h3></div></div></div></section>
     `;
     bindHomeControls();
     loadCourts();

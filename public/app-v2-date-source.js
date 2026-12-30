@@ -116,6 +116,18 @@
     };
   }
 
+  function batchFieldsFromButton(button) {
+    const batchGroup = button?.dataset?.dateSearchBatch === '1';
+    const itemNos = clean(button?.dataset?.dateSearchBatchItems || '').split(',').map(clean).filter(Boolean);
+    return {
+      maemulSer: clean(button?.dataset?.dateSearchMaemul || ''),
+      batchGroup,
+      batchGroupCount: batchGroup ? Number(button?.dataset?.dateSearchBatchCount || itemNos.length || 0) : 0,
+      batchGroupItemNos: batchGroup ? itemNos : [],
+      batchGroupLabel: batchGroup ? clean(button?.dataset?.dateSearchBatchLabel || '') : '',
+    };
+  }
+
   function saveCandidateFromButton(button) {
     const court = clean(button.dataset.dateSearchCourt || '');
     const address = clean(button.dataset.dateSearchAddress || '');
@@ -135,6 +147,7 @@
         rateDiscount: cells[7] || '',
         failCount: cells[8] || '',
         reason: cells[9] || '',
+        ...batchFieldsFromButton(button),
         savedAt: new Date().toISOString(),
         source: '매각기일 추천',
       };
@@ -155,6 +168,7 @@
         discount: grid[4] || '',
         failCount: clean(grid[5] || '').replace(/[^0-9]/g, ''),
         reason: clean(card.querySelector('.v2-date-item-reasons')?.textContent || ''),
+        ...batchFieldsFromButton(button),
         savedAt: new Date().toISOString(),
         source: '매각기일 추천',
       };

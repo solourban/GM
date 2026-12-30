@@ -50,6 +50,9 @@
     '채권최고액',
   ].join('|');
   const UNKNOWN_PATTERN = /^(?:없음|해당\s*없음|해당없음|미상|불명|-+)$/;
+  // '있음/없음' 같은 상태·위험 문구는 임차인 이름이 아니다(예: "대항할 수 있는 임차인 있음").
+  const STATUS_WORD_PATTERN = /^(?:있음|없음|유|무|존재|부존재|해당\s*없음|해당없음|미상|불명|미확인|확인\s*불가|확인되지\s*않음|대항\s*(?:가능|불가|력\s*(?:있음|없음)?)?|인수\s*(?:가능|불가)?|[^.\n]{0,20}(?:있음|없음))$/;
+  const RISK_NOTE_PATTERN = /대항(?:할\s*수\s*있는|력\s*(?:있는|있음|발생))?\s*임차인|대항력\s*(?:있는|있음)|임차인\s*(?:있음|존재)|인수(?:될|되는)?\s*수\s*있음|보증금[^.\n]{0,20}인수/;
   const DATE_FIELDS = new Set(['moveIn', 'fixed', 'claimDate', 'claimDeadline', 'daehangDate', 'occupancyDate']);
   const MONEY_FIELDS = new Set(['deposit', 'rent']);
   const IDENTITY_FIELDS = new Set(['tenantName', 'occupantName']);
@@ -226,6 +229,11 @@
 
   function addOccupantFields(candidate, fields) {
     fields.forEach(({ key, rawValue, evidence }) => {
+      // 이름 자리에 상태 문구('있음' 등)가 들어온 경우는 이름 후보로 저장하지 않고 상태 문구로 분류한다.
+      if (IDENTITY_FIELDS.has(key) && STATUS_WORD_PATTERN.test(String(rawValue ?? '').replace(/\s+/g, ' ').trim())) {
+        candidate.issues.push(`status_word_${key}`);
+        return;
+      }
       const normalized = normalizeOccupantValue(key, rawValue);
       if (normalized === '') {
         if (rawValue) candidate.issues.push(`unresolved_${key}`);
@@ -351,6 +359,21 @@
     return candidates;
   }
 
+  function extractRiskNotes(lines) {
+    const notes = [];
+    lines.forEach((line) => {
+      const phrase = line.text.replace(/\s+/g, ' ').trim();
+      if (!phrase || !RISK_NOTE_PATTERN.test(phrase)) return;
+      notes.push({
+        id: `risk-${stableHash(phrase)}`,
+        kind: /대항/.test(phrase) ? 'tenant_opposition' : 'takeover_risk',
+        phrase,
+        evidence: [lineEvidence(line, '위험 참고')],
+      });
+    });
+    return notes;
+  }
+
   function dedupe(candidates, warningCode, warnings) {
     const unique = [];
     const ids = new Set();
@@ -376,6 +399,7 @@
         occupants: [],
         specialRights: [],
         takeoverPhrases: [],
+        riskNotes: [],
       },
       warnings: warning ? [warning] : [],
       stats: {
@@ -384,6 +408,7 @@
         occupantCount: 0,
         specialRightCount: 0,
         takeoverPhraseCount: 0,
+        riskNoteCount: 0,
         rejected,
       },
     };
@@ -421,6 +446,7 @@
     });
     const specialRights = dedupe(extractSpecialRights(lines), 'duplicate_special_right_removed', warnings);
     const takeoverPhrases = dedupe(extractTakeoverPhrases(lines), 'duplicate_takeover_phrase_removed', warnings);
+    const riskNotes = dedupe(extractRiskNotes(lines), 'duplicate_risk_note_removed', warnings);
 
     return {
       version: 1,
@@ -430,6 +456,7 @@
         occupants,
         specialRights,
         takeoverPhrases,
+        riskNotes,
       },
       warnings,
       stats: {
@@ -438,6 +465,7 @@
         occupantCount: occupants.length,
         specialRightCount: specialRights.length,
         takeoverPhraseCount: takeoverPhrases.length,
+        riskNoteCount: riskNotes.length,
         rejected: false,
       },
     };

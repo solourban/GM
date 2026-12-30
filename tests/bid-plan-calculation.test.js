@@ -102,8 +102,9 @@ assert.strictEqual(snapshot.localIncomeTax, 1519600, 'local income tax should us
 assert.strictEqual(snapshot.totalTax, 16715600, 'local income tax should be added to income tax');
 assert.strictEqual(snapshot.totalCost, 598235602, 'total cost should include burden, selling fee, and tax');
 assert.strictEqual(snapshot.afterTaxProfit, 51764398, 'after-tax profit should subtract total costs and tax from sale price');
-assert.strictEqual(snapshot.breakEvenSalePrice, 598235602, 'break-even sale price should include total burden, selling fee, and taxes');
+assert.strictEqual(snapshot.breakEvenSalePrice, 583635387, 'break-even sale price is unified to the solved inverse value (same as breakEvenSalePriceSolved)');
 assert.strictEqual(snapshot.breakEvenSalePriceSolved, 583635387, 'solved break-even sale price should run binary search with sale-dependent tax and fee');
+assert.strictEqual(snapshot.breakEvenSalePriceTotalCost, 598235602, 'total cost at the current expected sale price stays available separately');
 assert.strictEqual(snapshot.holdingMonthlyCost, 5333334, 'monthly holding cost should average interest, management, and repair costs over holding months');
 assert(snapshot.roi > 28.9 && snapshot.roi < 29.1, 'ROI should be calculated from after-tax profit / required cash');
 assert.strictEqual(snapshot.acquisitionTaxRateSource, '직접 입력', 'manual acquisition tax rate should be marked as direct input');

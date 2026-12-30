@@ -128,21 +128,21 @@
   function renderCard(data) {
     return `
       <section class="v2-card" id="${CARD_ID}">
-        <span class="v2-badge">안전 상태</span>
         <h3>사건 데이터 동기화 상태</h3>
-        <p class="v2-note">현재 사건과 임시 저장값이 같은 사건 기준인지 확인합니다. 사건을 바꿨을 때 이전 사건의 입지·실거래가·판단이 섞이지 않도록 점검합니다.</p>
         <div class="v2-grid compact">
           <div class="v2-info wide">
             <div class="k">동기화 상태</div>
             <div class="v"><span class="v2-pill ${pillClass(data.tone)}">${esc(data.label)}</span></div>
             <p class="v2-note">${esc(data.message)}</p>
           </div>
-          ${info('현재 사건 key', shortKey(data.key))}
-          ${info('임시 기준 key', shortKey(data.active))}
-          ${info('key 일치', data.matched ? '일치' : '-')}
-          ${statusInfo('입지 임시값', data.hasLocation)}
-          ${statusInfo('실거래가 임시값', data.hasTrades)}
-          ${statusInfo('종합판단 임시값', data.hasFinal)}
+          ${data.matched ? '' : `
+            ${info('현재 사건 key', shortKey(data.key))}
+            ${info('임시 기준 key', shortKey(data.active))}
+            ${info('key 일치', data.matched ? '일치' : '-')}
+            ${statusInfo('입지 임시값', data.hasLocation)}
+            ${statusInfo('실거래가 임시값', data.hasTrades)}
+            ${statusInfo('종합판단 임시값', data.hasFinal)}
+          `}
         </div>
       </section>
     `;

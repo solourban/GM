@@ -389,9 +389,7 @@
 
     return `
       <section class="v2-card" id="${CARD_ID}">
-        <span class="v2-badge">검토 방향</span>
         <h3>입찰 판단 종합</h3>
-        <p class="v2-note">권리위험, 인수금액, 입지 확인, 실거래가 참고지표를 묶어 현재 검토 방향을 정리합니다.</p>
         <div class="v2-grid compact">
           <div class="v2-info wide"><div class="k">최종 검토 방향</div><div class="v"><span class="v2-pill ${pillClass(decision.tone)}">${esc(decision.label)}</span></div><p class="v2-note">${esc(decision.text)}</p></div>
           <div class="v2-info"><div class="k">권리 위험도</div><div class="v">${esc(snapshot.riskText)}</div></div>
@@ -405,7 +403,7 @@
           ${bidPlanSummaryHtml(snapshot)}
         </div>
         <p class="v2-note">${esc(snapshot.tradeScopeNote)}</p>
-        <p class="v2-note">동기화 key: ${esc(snapshot.sync.key || '미확인')} · 임시 key: ${esc(snapshot.sync.active || '없음')} → ${esc(snapshot.sync.mismatch ? '불일치(이전 결과 사용 차단)' : (snapshot.sync.synced ? '일치' : '확인 중'))}</p>
+        ${snapshot.sync.mismatch ? '<p class="v2-note" style="color:#b42318;font-weight:700;">이전 사건 데이터와 불일치(이전 결과 사용 차단) — 다시 조회하세요.</p>' : ''}
         ${snapshot.bidPlan ? `<p class="v2-note">${esc(snapshot.bidPlan.message || '입찰가 산정은 참고 계산이며 대출 가능 여부와 세금은 별도 확인이 필요합니다.')}</p>` : ''}
         <ul class="v2-check-list">
           ${snapshot.reasons.map((item) => `<li>${esc(item)}</li>`).join('')}
@@ -414,7 +412,7 @@
         <ol class="v2-check-list">
           ${snapshot.nextChecks.map((item) => `<li>${esc(item)}</li>`).join('')}
         </ol>
-        <p class="v2-note">이 판단은 입력값 기반 참고용입니다. 실거래가는 수익 예측이나 적정가 확정값이 아니며, 실제 입찰 전 등기부, 매각물건명세서, 점유관계, 현장조사, 추가비용을 반드시 재확인해야 합니다.</p>
+        <p class="v2-note">입력값 기반 참고 판단입니다. 실거래가는 수익 예측이나 적정가 확정값이 아니며, 입찰 전 등기부·명세서·점유관계·현장을 다시 확인하세요.</p>
       </section>
     `;
   }
