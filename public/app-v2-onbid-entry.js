@@ -397,11 +397,86 @@
     };
   }
 
+  function periodEndOf(row) {
+    const match = clean(row?.period).match(/(\d{4}-\d{2}-\d{2})\s*$/);
+    return match ? match[1] : '';
+  }
+
+  function todayYmd() {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }
+
+  function roundIsOpen(row, today = todayYmd()) {
+    const end = periodEndOf(row);
+    if (end && end >= today) return true;
+    const status = clean(row?.status);
+    return /입찰|공고|진행/.test(status) && !/마감|종료|취소|유찰|낙찰/.test(status);
+  }
+
+  // 같은 물건관리번호의 여러 회차(공고번호·기간·가격)를 하나의 물건으로 묶는다.
+  function groupOnbidItems(items) {
+    const groups = [];
+    const map = new Map();
+    (Array.isArray(items) ? items : []).forEach((item, index) => {
+      const row = normalizeItem(item);
+      const key = clean(row.cltrMngNo) || `row-${index}`;
+      if (!map.has(key)) {
+        const group = { key, cltrMngNo: clean(row.cltrMngNo), rounds: [], representative: null, roundCount: 0 };
+        map.set(key, group);
+        groups.push(group);
+      }
+      map.get(key).rounds.push(row);
+    });
+    const today = todayYmd();
+    groups.forEach((group) => {
+      group.rounds.sort((a, b) => {
+        const ae = periodEndOf(a);
+        const be = periodEndOf(b);
+        if (ae !== be) return be.localeCompare(ae);
+        return clean(b.pbctNo).localeCompare(clean(a.pbctNo), 'ko', { numeric: true });
+      });
+      const open = group.rounds.filter((row) => roundIsOpen(row, today));
+      const upcoming = open
+        .filter((row) => periodEndOf(row) >= today)
+        .sort((a, b) => periodEndOf(a).localeCompare(periodEndOf(b)));
+      group.representative = upcoming[0] || open[0] || group.rounds[0];
+      group.roundCount = group.rounds.length;
+    });
+    return groups;
+  }
+
+  function onbidRoundRowHtml(row) {
+    const statusMethod = [row.status, row.method].filter(Boolean).join(' / ');
+    const detailBtn = row.cltrMngNo
+      ? `<button class="v2-small-btn" data-onbid-action="detail" data-cltr-mng-no="${esc(row.cltrMngNo)}" data-pbct-cdtn-no="${esc(row.pbctNo)}">상세조회</button>`
+      : '<span class="v2-note">번호 없음</span>';
+    const copyBtn = row.cltrMngNo
+      ? `<button class="v2-small-btn" data-onbid-action="copy" data-copy-text="${esc(row.cltrMngNo)}">번호복사</button>`
+      : '';
+    return `
+      <li class="v2-onbid-round" data-onbid-round="${esc(row.pbctNo || '')}">
+        <div class="v2-onbid-round-head">
+          <strong>${esc(row.status || '공매')}</strong>
+          <span>${esc(row.period || '-')}</span>
+        </div>
+        <div class="v2-onbid-round-grid">
+          <span>최저입찰가 <b>${esc(formatMoney(row.price))}</b></span>
+          <span>감정가 <b>${esc(formatMoney(row.appraisal))}</b></span>
+          <span>공고번호 <b>${esc(row.pbctNo || '-')}</b></span>
+          ${statusMethod ? `<span>상태/방식 <b>${esc(statusMethod)}</b></span>` : ''}
+        </div>
+        <div class="v2-mobile-actions">${detailBtn}${copyBtn}</div>
+      </li>
+    `;
+  }
+
   function renderMobileItems(items) {
+    const groups = groupOnbidItems(items);
     return `
       <div class="v2-mobile-card-list" id="v2OnbidMobileCards">
-        ${items.map((item) => {
-          const row = normalizeItem(item);
+        ${groups.map((group) => {
+          const row = group.representative;
           const statusMethod = [row.status, row.method].filter(Boolean).join(' / ');
           const numbers = [row.cltrMngNo, row.pbctNo].filter(Boolean).join(' / ');
           const detailBtn = row.cltrMngNo
@@ -410,11 +485,14 @@
           const copyBtn = row.cltrMngNo
             ? `<button class="v2-small-btn" data-onbid-action="copy" data-copy-text="${esc(row.cltrMngNo)}">번호복사</button>`
             : '';
+          const roundsHtml = group.roundCount > 1
+            ? `<details class="v2-onbid-rounds"><summary>회차별 가격·일정 ${group.roundCount}건 펼치기</summary><ul class="v2-onbid-round-list">${group.rounds.map(onbidRoundRowHtml).join('')}</ul></details>`
+            : '';
           return `
-            <article class="v2-mobile-item-card">
+            <article class="v2-mobile-item-card" data-onbid-group="${esc(group.key)}" data-onbid-round-count="${group.roundCount}">
               <div class="v2-mobile-item-head">
                 <div>
-                  <span class="v2-badge">${esc(row.status || '공매')}</span>
+                  <span class="v2-badge">${esc(row.status || '공매')}${group.roundCount > 1 ? ` · 회차 ${group.roundCount}개` : ''}</span>
                   <h4>${esc(row.name || '물건명 확인 필요')}</h4>
                 </div>
                 <strong>${esc(row.method || '-')}</strong>
@@ -428,6 +506,7 @@
                 <span><small>상태/방식</small><b>${esc(statusMethod || '-')}</b></span>
               </div>
               <p class="v2-note">${esc(row.address || '소재지 확인 필요')}</p>
+              ${roundsHtml}
               <div class="v2-mobile-actions">${detailBtn}${copyBtn}</div>
             </article>
           `;
@@ -686,11 +765,16 @@
       );
     }
     const pageModel = paginationModel();
+    const groups = groupOnbidItems(onbidState.items);
+    const groupedCount = groups.filter((group) => group.roundCount > 1).length;
+    const pageSummary = groupedCount
+      ? `이번 페이지 ${esc(String(onbidState.items.length))}건 → 물건 ${groups.length}건 표시(동일 물건관리번호 ${groupedCount}묶음·회차 ${onbidState.items.length - groups.length}개 접음) · 페이지당 ${esc(String(onbidState.numOfRows))}건`
+      : `이번 페이지 ${esc(String(onbidState.items.length))}건 표시 · 페이지당 ${esc(String(onbidState.numOfRows))}건`;
     return `
       <div class="v2-info wide v2-onbid-result-summary">
         <div class="k">조회 결과</div>
         <div class="v">총 ${esc(pageModel.totalCount.toLocaleString('ko-KR'))}건 · ${esc(String(pageModel.pageNo))} / ${esc(String(pageModel.totalPages))} 페이지</div>
-        <p class="v2-note">이번 페이지 ${esc(String(onbidState.items.length))}건 표시 · 페이지당 ${esc(String(onbidState.numOfRows))}건</p>
+        <p class="v2-note">${pageSummary}</p>
         <p class="v2-note">현재 조건: ${esc(filterSummary())}</p>
         <p class="v2-note">상세 조회는 같은 온비드 탭 안에 표시합니다.${onbidState.requestId ? ` 요청ID: ${esc(onbidState.requestId)}` : ''}</p>
         <p class="v2-note">${esc(PAGINATION_HINT)}</p>
@@ -702,8 +786,8 @@
         <table class="v2-table">
           <thead><tr><th>물건명</th><th>소재지</th><th>최저입찰가</th><th>감정가</th><th>입찰기간</th><th>상태/방식</th><th>공고기관</th><th>관리/공고번호</th><th>상세</th></tr></thead>
           <tbody>
-            ${onbidState.items.map((item) => {
-              const row = normalizeItem(item);
+            ${groups.map((group) => {
+              const row = group.representative;
               const statusMethod = [row.status, row.method].filter(Boolean).join(' / ');
               const numbers = [row.cltrMngNo, row.pbctNo].filter(Boolean).join(' / ');
               const detailBtn = row.cltrMngNo
@@ -713,7 +797,10 @@
                 ? `<button class="v2-small-btn" data-onbid-action="copy" data-copy-text="${esc(row.cltrMngNo)}">번호복사</button>`
                 : '';
               const nameCell = [row.name, row.prptDiv].filter(Boolean).join(' · ');
-              return `<tr><td>${esc(displayValue(nameCell))}</td><td>${esc(displayValue(row.address, '소재지 확인 필요'))}</td><td>${esc(formatMoney(row.price))}</td><td>${esc(formatMoney(row.appraisal))}</td><td>${esc(row.period || '-')}</td><td>${esc(statusMethod || '-')}</td><td>${esc(row.org || '-')}</td><td>${esc(numbers || '-')}</td><td><div class="v2-row-actions">${detailBtn}${copyBtn}</div></td></tr>`;
+              const roundsHtml = group.roundCount > 1
+                ? `<details class="v2-onbid-rounds"><summary>회차 ${group.roundCount}개 보기</summary><ul class="v2-onbid-round-list">${group.rounds.map(onbidRoundRowHtml).join('')}</ul></details>`
+                : '';
+              return `<tr data-onbid-group="${esc(group.key)}"><td>${esc(displayValue(nameCell))}${roundsHtml}</td><td>${esc(displayValue(row.address, '소재지 확인 필요'))}</td><td>${esc(formatMoney(row.price))}</td><td>${esc(formatMoney(row.appraisal))}</td><td>${esc(row.period || '-')}</td><td>${esc(statusMethod || '-')}</td><td>${esc(row.org || '-')}</td><td>${esc(numbers || '-')}</td><td><div class="v2-row-actions">${detailBtn}${copyBtn}</div></td></tr>`;
             }).join('')}
           </tbody>
         </table>
@@ -935,6 +1022,7 @@
     renderPagination,
     filterSummary,
     normalizeItem,
+    groupOnbidItems,
     resetSearchState,
     goToPage,
     runSearch,

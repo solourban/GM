@@ -135,10 +135,38 @@
   }
 
   function availabilityText(value) {
-    if (value === 'open') return '요약 확인됨';
-    if (value === 'not_yet') return '아직 공개 전';
+    if (value === 'open') return '조회 성공 · 원문 확인됨';
+    if (value === 'not_yet') return '조회 성공 · 원문 공개 전';
     if (value === 'error') return '조회 오류';
-    return '확인 필요';
+    return '미수집';
+  }
+
+  // 조회 성공 여부와 원문 공개 여부, 요약 수집(미수집)을 분리해 요약한다.
+  function documentStatusSummary(data) {
+    const availability = data?.availability || {};
+    const kinds = [
+      ['saleSpec', '매각물건명세서'],
+      ['siteReport', '현황조사서'],
+      ['appraisal', '감정평가서'],
+    ];
+    const items = kinds.map(([key, label]) => ({
+      key,
+      label,
+      availability: availability[key] || 'missing',
+      collected: Boolean(data?.[key]),
+    }));
+    const collected = items.filter((item) => item.collected).length;
+    const notYet = items.filter((item) => item.availability === 'not_yet').length;
+    const errors = items.filter((item) => item.availability === 'error').length;
+    const missing = items.filter((item) => item.availability === 'missing').length;
+    const parts = [`요약 ${collected}종 수집`];
+    if (notYet) parts.push(`원문 공개 전 ${notYet}종(미수집)`);
+    if (errors) parts.push(`조회 오류 ${errors}종`);
+    if (missing) parts.push(`미수집 ${missing}종`);
+    const verdict = collected > 0
+      ? `조회 성공 — ${parts.join(' · ')}`
+      : `조회 성공 — 공고문 요약 미수집 (${parts.slice(1).join(' · ') || '원문 없음'})`;
+    return { items, collected, notYet, errors, missing, verdict };
   }
 
   function renderDocumentRows(info = caseInfo()) {
@@ -151,7 +179,7 @@
     return `
       <div class="v2-essential-doc-list">
         ${DOCUMENTS.map((doc) => {
-          const status = byKind[doc.id] ? availabilityText(byKind[doc.id]) : '확인 필요';
+          const status = byKind[doc.id] ? availabilityText(byKind[doc.id]) : '미수집';
           return `
           <div class="v2-essential-doc" data-document-kind="${esc(doc.id)}" ${byKind[doc.id] ? `data-document-status="${esc(status)}"` : 'data-document-status="확인 필요"'}>
             <div>
@@ -181,6 +209,7 @@
       .v2-essential-doc ul { margin:0; padding-left:18px; color:var(--ink-2); font-size:13px; line-height:1.55; }
       #${COPY_STATUS_ID} { align-self:center; min-height:20px; }
       .v2-essential-result { margin-top:14px; display:grid; gap:12px; }
+      .v2-essential-status-summary { padding:10px 12px; border:1px solid var(--line); border-radius:10px; background:var(--bg); font-size:13px; font-weight:700; color:var(--ink-2); line-height:1.5; }
       .v2-essential-section { border:1px solid var(--line); border-radius:14px; padding:14px; background:#fff; }
       .v2-essential-section h4 { margin:0 0 8px; font-size:15px; display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
       .v2-essential-text { white-space:pre-wrap; word-break:break-word; font-size:13px; line-height:1.6; color:var(--ink-2); margin:4px 0 0; }
@@ -226,8 +255,8 @@
     if (availability === 'not_yet') {
       return `
         <div class="v2-essential-section" data-essential-section="sale-spec">
-          <h4>매각물건명세서 요약 <span class="v2-pill unknown">아직 공개 전</span></h4>
-          <p class="v2-note">매각물건명세서가 아직 공개되지 않았습니다. 매각기일 7일 전부터 공개되는 사건이 많습니다.</p>
+          <h4>매각물건명세서 요약 <span class="v2-pill unknown">조회 성공 · 원문 공개 전</span></h4>
+          <p class="v2-note">원문이 아직 공개되지 않아 요약을 수집하지 못했습니다(미수집). 매각기일 7일 전부터 공개되는 사건이 많습니다.</p>
           ${renderLinks({ officialSearch: docState.links?.saleSpecViewer || docState.links?.officialSearch })}
         </div>
       `;
@@ -235,8 +264,8 @@
     if (!saleSpec) {
       return `
         <div class="v2-essential-section" data-essential-section="sale-spec">
-          <h4>매각물건명세서 요약 <span class="v2-pill unknown">조회 오류</span></h4>
-          <p class="v2-note">${esc(clean(docState.data?.errors?.saleSpec) || '매각물건명세서 요약을 불러오지 못했습니다.')}</p>
+          <h4>매각물건명세서 요약 <span class="v2-pill unknown">${esc(availability === 'error' ? '조회 오류' : '미수집')}</span></h4>
+          <p class="v2-note">${esc(clean(docState.data?.errors?.saleSpec) || '매각물건명세서 요약을 수집하지 못했습니다(미수집).')}</p>
           ${renderLinks({ officialSearch: docState.links?.saleSpecViewer || docState.links?.officialSearch })}
         </div>
       `;
@@ -278,16 +307,16 @@
     if (availability === 'not_yet') {
       return `
         <div class="v2-essential-section" data-essential-section="site-report">
-          <h4>현황조사서 <span class="v2-pill unknown">아직 공개 전</span></h4>
-          <p class="v2-note">현황조사서가 아직 공개되지 않았습니다. 매각기일 2주 전부터 공개되는 사건이 많습니다.</p>
+          <h4>현황조사서 <span class="v2-pill unknown">조회 성공 · 원문 공개 전</span></h4>
+          <p class="v2-note">원문이 아직 공개되지 않아 요약을 수집하지 못했습니다(미수집). 매각기일 2주 전부터 공개되는 사건이 많습니다.</p>
         </div>
       `;
     }
     if (!siteReport) {
       return `
         <div class="v2-essential-section" data-essential-section="site-report">
-          <h4>현황조사서 <span class="v2-pill unknown">조회 오류</span></h4>
-          <p class="v2-note">${esc(clean(docState.data?.errors?.siteReport) || '현황조사서를 불러오지 못했습니다.')}</p>
+          <h4>현황조사서 <span class="v2-pill unknown">${esc(availability === 'error' ? '조회 오류' : '미수집')}</span></h4>
+          <p class="v2-note">${esc(clean(docState.data?.errors?.siteReport) || '현황조사서를 수집하지 못했습니다(미수집).')}</p>
         </div>
       `;
     }
@@ -323,16 +352,16 @@
     if (availability === 'not_yet') {
       return `
         <div class="v2-essential-section" data-essential-section="appraisal-report">
-          <h4>감정평가서 <span class="v2-pill unknown">아직 공개 전</span></h4>
-          <p class="v2-note">감정평가서가 아직 공개되지 않았습니다. 매각기일 2주 전부터 공개되는 사건이 많습니다.</p>
+          <h4>감정평가서 <span class="v2-pill unknown">조회 성공 · 원문 공개 전</span></h4>
+          <p class="v2-note">원문이 아직 공개되지 않아 요약을 수집하지 못했습니다(미수집). 매각기일 2주 전부터 공개되는 사건이 많습니다.</p>
         </div>
       `;
     }
     if (!appraisal) {
       return `
         <div class="v2-essential-section" data-essential-section="appraisal-report">
-          <h4>감정평가서 <span class="v2-pill unknown">조회 오류</span></h4>
-          <p class="v2-note">${esc(clean(docState.data?.errors?.appraisal) || '감정평가서 정보를 불러오지 못했습니다.')}</p>
+          <h4>감정평가서 <span class="v2-pill unknown">${esc(availability === 'error' ? '조회 오류' : '미수집')}</span></h4>
+          <p class="v2-note">${esc(clean(docState.data?.errors?.appraisal) || '감정평가서 정보를 수집하지 못했습니다(미수집).')}</p>
           ${hasSpecialCandidates ? `<div class="v2-essential-actions"><button type="button" class="v2-secondary-btn" data-essential-apply="specials" ${docState.applied.specials ? 'disabled' : ''}>${docState.applied.specials ? '인수권리 반영됨' : '인수권리 → Step 2 특수권리 반영'}</button></div>` : ''}
         </div>
       `;
@@ -387,8 +416,10 @@
     const data = docState.data;
     if (!data) return '';
     const availability = data.availability || {};
+    const summary = documentStatusSummary(data);
     return `
       <div class="v2-essential-result" id="v2EssentialDocumentsResult">
+        <div class="v2-essential-status-summary" data-essential-status-summary>${esc(summary.verdict)}</div>
         ${renderSaleSpec(data.saleSpec, availability.saleSpec)}
         ${renderSiteReport(data.siteReport, availability.siteReport)}
         ${renderAppraisal(data.appraisal, availability.appraisal, data.saleSpec)}
@@ -488,9 +519,8 @@
       } else {
         docState.data = data;
         docState.links = data.links || null;
-        docState.status = data.cached
-          ? '사건별 캐시에 저장된 공고문 요약을 표시했습니다.'
-          : '무료 공고문 요약을 불러왔습니다. 원문과 대조하세요.';
+        const summary = documentStatusSummary(data);
+        docState.status = `${data.cached ? '캐시 · ' : ''}${summary.verdict}. 원문과 대조하세요.`;
       }
     } catch (error) {
       if (caseKey(caseInfo()) !== key) return;
@@ -687,5 +717,7 @@
     DOCUMENTS: DOCUMENTS.map((doc) => ({ ...doc })),
     caseInfo,
     searchCopyText,
+    availabilityText,
+    documentStatusSummary,
   };
 })();

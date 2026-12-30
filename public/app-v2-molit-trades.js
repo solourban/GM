@@ -199,12 +199,84 @@
     return { count: trades.length, minPrice, maxPrice, avgPrice, minArea, maxArea };
   }
 
-  function tradeScope(result, trades) {
+  function normalizeTradeType(trade) {
+    const t = clean(trade?.tradeType || trade?.type).toLowerCase();
+    const label = clean(trade?.tradeTypeLabel);
+    if (t === 'apt' || /아파트/.test(label)) return 'apt';
+    if (t === 'officetel' || /오피스텔/.test(label)) return 'officetel';
+    if (t === 'rh' || /연립|다세대/.test(label)) return 'rh';
+    return t;
+  }
+
+  function subjectTradeType() {
+    const kind = clean(basicInfo()['물건종별']);
+    const usage = kind || usageText();
+    if (/아파트/.test(usage)) return 'apt';
+    if (/오피스텔/.test(usage)) return 'officetel';
+    if (/연립|다세대|빌라|주택|단독|다가구/.test(usage)) return 'rh';
+    return '';
+  }
+
+  function regionLabels(location) {
+    return {
+      sido: clean(location?.region1 || ''),
+      sgg: clean(location?.region2 || ''),
+      umd: clean(location?.region3 || ''),
+    };
+  }
+
+  // 동일 유형·전용면적(±10%)을 먼저 제한하고, 행정동 선택이 있으면 행정동 표본으로 좁힌다.
+  function selectComparableTrades(trades, options = {}) {
+    const list = Array.isArray(trades) ? trades : [];
+    const type = clean(options.subjectType);
+    const area = Number(options.area) > 0 ? Number(options.area) : 0;
+    const umd = clean(options.umdNm);
+    const typeLabel = TRADE_TYPE_LABELS[type] || '';
+    let selected = list;
+    let typeApplied = false;
+    if (type) {
+      const sameType = list.filter((trade) => normalizeTradeType(trade) === type);
+      if (sameType.length) {
+        selected = sameType;
+        typeApplied = true;
+      }
+    }
+    let areaApplied = false;
+    if (area > 0 && selected.length) {
+      const low = area * 0.9;
+      const high = area * 1.1;
+      const sameArea = selected.filter((trade) => {
+        const a = areaNumber(trade.area);
+        return a > 0 && a >= low && a <= high;
+      });
+      if (sameArea.length) {
+        selected = sameArea;
+        areaApplied = true;
+      }
+    }
+    let umdApplied = false;
+    if (umd && selected.length) {
+      const inUmd = selected.filter((trade) => clean(trade.umdNm || trade.umd) === umd);
+      if (inUmd.length) {
+        selected = inUmd;
+        umdApplied = true;
+      }
+    }
+    const scopeLabel = [
+      typeApplied ? `동일 유형(${typeLabel})` : '',
+      areaApplied ? `전용 ${area}㎡ ±10%` : '',
+      umdApplied ? `행정동(${umd})` : '',
+    ].filter(Boolean).join(' · ');
+    return { selected, total: list.length, typeApplied, areaApplied, umdApplied, typeLabel, umd, scopeLabel };
+  }
+
+  function tradeScope(result, trades, meta = {}) {
     const count = trades.length;
     const aptName = clean(result?.aptName || '');
     const rawCount = Number(result?.data?.rawCount || 0);
     const hasExactFilter = Boolean(aptName && aptName !== '-' && aptName !== '미적용');
     const veryBroad = count >= 80 || rawCount >= 80;
+    const sampleText = clean(meta.scopeLabel);
 
     if (!count) {
       const lookupStatus = clean(result?.lookupStatus || result?.data?.lookupStatus);
@@ -228,17 +300,22 @@
 
     if (hasExactFilter && !veryBroad) return {
       level: 'specific',
-      label: '동일 단지·건물 후보',
+      label: `동일 단지·건물 후보${sampleText ? ` · ${sampleText}` : ''}`,
       priceComparable: true,
       judgment: count >= 5 ? '단지명·건물명 후보 기준 거래가 여러 건 확인되었습니다. 그래도 동·층·전용면적 매칭은 별도 확인해야 합니다.' : '단지명·건물명 후보 거래가 일부 확인되지만 표본 수가 적어 동·층·전용면적 재확인이 필요합니다.',
       comparison: '',
     };
 
+    const regionText = meta.umdApplied
+      ? `행정동(${meta.umd})`
+      : (clean(meta.sgg) ? `시군구(${clean(meta.sgg)})` : '시군구/법정동');
     return {
       level: 'regional',
-      label: '지역 참고시세',
+      label: `지역 참고시세 · ${regionText}${sampleText ? ` · ${sampleText}` : ''}`,
       priceComparable: false,
-      judgment: '동일 건물 확정값이 아니라 법정동·행정구역 단위 거래입니다. 후보를 좁히기 위한 참고지표로만 사용하세요.',
+      judgment: meta.umdApplied
+        ? `행정동(${meta.umd}) 단위 거래이며 동일 단지 확정값이 아닙니다${sampleText ? `(${sampleText} ${count}건)` : `(표본 ${count}건)`}.`
+        : `${regionText} 단위 거래이며 동일 단지 확정값이 아닙니다${sampleText ? `(${sampleText} ${count}건)` : `(표본 ${count}건)`}.`,
       comparison: '지역 평균가 기준 참고값입니다. 동일 단지·동·층·전용면적 매칭 전까지 최종 입찰가 판단에는 직접 반영하지 마세요.',
     };
   }
@@ -300,15 +377,16 @@
     `;
   }
 
-  function renderStatsSummary(trades, result) {
+  function renderStatsSummary(trades, result, meta = {}) {
     const stats = tradeStats(trades);
-    const scope = tradeScope(result, trades);
+    const scope = tradeScope(result, trades, meta);
     const comparison = auctionTradeComparison(stats, scope);
     const avgRatioLabel = comparison.avgRatio ? `${comparison.avgRatio.toFixed(1)}%${comparison.priceComparable ? '' : ' · 참고'}` : '-';
     const minRatioLabel = comparison.minRatio ? `${comparison.minRatio.toFixed(1)}%${comparison.priceComparable ? '' : ' · 참고'}` : '-';
     return `
       ${renderTradeSummaryBand(scope, comparison, stats)}
       <div class="v2-grid compact">
+        ${info('비교 표본', meta.scopeLabel ? `${meta.scopeLabel} · ${stats.count}건 (원본 ${meta.total || stats.count}건)` : `${stats.count}건`, 'wide')}
         ${info('동일 단지 여부', complexReferenceText(scope), 'wide')}
         ${info('면적 매칭 주의', areaReferenceText(stats), 'wide')}
         ${info('경매 최저가', formatWon(comparison.minBidWon))}
@@ -1081,8 +1159,24 @@
 
   function renderSuccess(result, location) {
     const trades = Array.isArray(result.data?.trades) ? result.data.trades : [];
-    const stats = tradeStats(trades);
-    const scope = tradeScope(result, trades);
+    const lawdCd = result.lawdCd || lawdCdFromLocation(location);
+    const region = regionLabels(location);
+    const sessionUmd = readSessionUmd(lawdCd);
+    const selection = selectComparableTrades(trades, {
+      subjectType: subjectTradeType(),
+      area: subjectContext().area,
+      umdNm: sessionUmd || region.umd,
+    });
+    const comparableTrades = selection.selected;
+    const meta = {
+      ...region,
+      umd: selection.umdApplied ? (sessionUmd || region.umd) : region.umd,
+      umdApplied: selection.umdApplied,
+      scopeLabel: selection.scopeLabel,
+      total: selection.total,
+    };
+    const stats = tradeStats(comparableTrades);
+    const scope = tradeScope(result, comparableTrades, meta);
     const comparison = auctionTradeComparison(stats, scope);
     const searchOpts = optionsForLocation(location);
     const nextMonths = Math.min(TRADE_SEARCH_MAX_MONTHS, Math.max(TRADE_SEARCH_DEFAULT_MONTHS, searchOpts.months) * 2);
@@ -1094,14 +1188,16 @@
       location,
       count: Number(result.data?.count || 0),
       rawCount: Number(result.data?.rawCount || 0),
+      comparableCount: comparableTrades.length,
       lookupStatus: result.lookupStatus || result.data?.lookupStatus || 'found',
       fetchedAt: result.fetchedAt || new Date().toISOString(),
       tradeTypes: result.data?.tradeTypes || [],
       stats,
       comparison,
       tradeScope: scope,
+      scopeMeta: meta,
       judgment: scope.judgment,
-      trades: trades.slice(0, 20),
+      trades: comparableTrades.slice(0, 20),
       attempts: result.attempts || [],
     });
 
@@ -1114,13 +1210,15 @@
             <p class="v2-note">법정동코드 기준 최근 계약월을 순차 조회했습니다. API 키는 브라우저에 노출되지 않습니다.</p>
           </div>
         </div>
-        ${renderStatsSummary(trades, result)}
+        ${renderStatsSummary(comparableTrades, result, meta)}
         <div class="v2-grid compact">
           ${info('LAWD_CD', result.lawdCd)}
+          ${info('지역 구분', selection.umdApplied ? `행정동(${meta.umd})` : `시군구(${region.sgg || '-'})`, 'wide')}
+          ${info('비교 표본', selection.scopeLabel ? `${selection.scopeLabel} ${comparableTrades.length}건 / 전체 ${selection.total}건` : `전체 ${selection.total}건`, 'wide')}
           ${info('조회 계약월', result.dealYmd)}
           ${info('조회 기간', `최근 ${searchOpts.months}개월`)}
           ${info('단지명 필터', result.aptName || (searchOpts.ignoreName ? '해제됨(미적용)' : '미적용'))}
-          ${info('표시 결과', `${trades.length}건`)}
+          ${info('표시 결과', `${comparableTrades.length}건`)}
           ${info('조회 상태', trades.length ? '거래 확인됨' : '조회 완료 · 거래 없음')}
           ${info('출처 / 조회 시점', `국토교통부 실거래가 · ${formatFetchedAt(result.fetchedAt)}`)}
           ${info('유형별 결과', renderTypeSummary(result.data?.tradeTypes), 'wide')}
@@ -1131,7 +1229,7 @@
             ${hasNameFilter ? '<button type="button" class="v2-secondary-btn" data-molit-action="clear-name-filter">단지명 필터 해제</button>' : '<span class="v2-note">단지명 필터는 이미 해제되어 있습니다.</span>'}
           </div>
         `}
-        ${renderTradeRows(trades, searchOpts.months)}
+        ${renderTradeRows(comparableTrades, searchOpts.months)}
         <p class="v2-note">실거래가는 참고지표입니다. 수익 예측이나 적정가 확정값이 아닙니다. 동일 단지·동·층·전용면적, 계약해제 여부, 시점 차이를 별도 확인해야 합니다.</p>
         <div class="v2-molit-activity-wrap" id="v2MolitActivity">${renderActivityPending()}</div>
       </section>
@@ -1352,6 +1450,13 @@
     ACTIVITY_THRESHOLD,
     TRADE_SEARCH_DEFAULT_MONTHS,
     TRADE_SEARCH_MAX_MONTHS,
+    tradeStats,
+    tradeScope,
+    auctionTradeComparison,
+    normalizeTradeType,
+    selectComparableTrades,
+    subjectTradeType,
+    regionLabels,
     evaluateMismatch,
     pickActivitySummary,
     tradeSupport,

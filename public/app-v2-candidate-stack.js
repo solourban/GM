@@ -46,8 +46,27 @@
     return `${MEMO_PREFIX}${stackKey(caseNo, itemNo)}`;
   }
 
+  // 일괄매각 묶음은 추천·저장·통계에서 한 단위로 처리한다.
+  function bundleKeyOf(item) {
+    if (!item || item.batchGroup !== true) return '';
+    const itemNos = Array.isArray(item.batchGroupItemNos) ? item.batchGroupItemNos.join('-') : '';
+    return `bundle|${compact(item.caseNo)}|${compact(item.maemulSer || itemNos)}`;
+  }
+
+  function batchFieldsFromButton(button) {
+    const batchGroup = button?.dataset?.dateSearchBatch === '1';
+    const itemNos = clean(button?.dataset?.dateSearchBatchItems || '').split(',').map(clean).filter(Boolean);
+    return {
+      maemulSer: clean(button?.dataset?.dateSearchMaemul || ''),
+      batchGroup,
+      batchGroupCount: batchGroup ? Number(button?.dataset?.dateSearchBatchCount || itemNos.length || 0) : 0,
+      batchGroupItemNos: batchGroup ? itemNos : [],
+      batchGroupLabel: batchGroup ? clean(button?.dataset?.dateSearchBatchLabel || '') : '',
+    };
+  }
+
   function itemKeyOf(item) {
-    return stackKey(item?.caseNo, item?.itemNo);
+    return bundleKeyOf(item) || stackKey(item?.caseNo, item?.itemNo);
   }
 
   function loadJsonList(storage, key) {
@@ -112,11 +131,18 @@
   }
 
   function promoteCandidate(keyOrCase, itemNo = '') {
-    const key = itemNo ? stackKey(keyOrCase, itemNo) : compact(keyOrCase);
+    const rawKey = clean(keyOrCase);
+    const key = itemNo ? stackKey(keyOrCase, itemNo) : rawKey;
     if (!key || key === 'unknown') return false;
 
     const stack = loadStack();
-    const stackItem = stack.find((item) => itemKeyOf(item) === key || stackKey(item.caseNo) === key);
+    // 정본 키는 `사건번호#물건번호`다. compact는 '#'을 지우므로 클릭한 버튼의 키를 그대로 먼저 비교한다.
+    const compacted = compact(rawKey);
+    const stackItem = stack.find((item) => itemKeyOf(item) === key
+      || itemKeyOf(item) === compacted
+      || compact(itemKeyOf(item)) === compacted
+      || stackKey(item.caseNo, item.itemNo) === rawKey
+      || stackKey(item.caseNo) === rawKey);
     if (!stackItem) return false;
 
     const memo = clean(loadMemo(stackItem.caseNo, stackItem.itemNo));
@@ -160,6 +186,7 @@
         discount: grid[4] || '',
         failCount: clean(grid[5] || '').replace(/[^0-9]/g, ''),
         reason: clean(card.querySelector('.v2-date-item-reasons')?.textContent || ''),
+        ...batchFieldsFromButton(button),
         source: '매각기일 추천',
       };
     }
@@ -176,6 +203,7 @@
       rateDiscount: cells[7] || '',
       failCount: cells[8] || '',
       reason: cells[9] || '',
+      ...batchFieldsFromButton(button),
       source: '매각기일 추천',
     };
   }
@@ -261,7 +289,12 @@
 
   function isSaved(caseNo, itemNo = '') {
     const key = stackKey(caseNo, itemNo);
-    return loadSavedCandidates().some((item) => itemKeyOf(item) === key);
+    return loadSavedCandidates().some((item) => itemKeyOf(item) === key || itemKeyOf(item) === stackKey(item.caseNo, item.itemNo));
+  }
+
+  function isSavedItem(item) {
+    const key = itemKeyOf(item);
+    return loadSavedCandidates().some((saved) => itemKeyOf(saved) === key);
   }
 
   function parseCaseNo(value) {
@@ -360,7 +393,7 @@
             ${items.map((item) => {
               const key = itemKeyOf(item);
               const memo = clean(loadMemo(item.caseNo, item.itemNo));
-              const saved = isSaved(item.caseNo, item.itemNo);
+              const saved = isSavedItem(item);
               return `
                 <tr>
                   <td>${esc(item.caseNo || '-')}${item.itemNo ? `<br><small>물건 ${esc(item.itemNo)}번</small>` : ''}</td>
@@ -385,6 +418,8 @@
     `;
   }
 
+  let lastStatus = '';
+
   function renderCard() {
     const items = loadStack();
     const savedCount = loadSavedCandidates().length;
@@ -398,6 +433,7 @@
           </div>
           <button type="button" class="v2-small-btn" id="v2ClearCandidateStackBtn" ${items.length ? '' : 'disabled'}>매각기일 후보 초기화</button>
         </div>
+        <p class="v2-note" id="v2CandidateStackStatus" role="status">${esc(lastStatus)}</p>
         <div class="v2-grid four">
           <div class="v2-info"><div class="k">임시 후보 수</div><div class="v">${items.length}건</div></div>
           <div class="v2-info"><div class="k">저장 후보 수</div><div class="v">${savedCount}건</div></div>
@@ -468,7 +504,10 @@
       if (button.dataset.bound) return;
       button.dataset.bound = '1';
       button.addEventListener('click', () => {
-        promoteCandidate(button.dataset.saveCandidate);
+        const ok = promoteCandidate(button.dataset.saveCandidate);
+        lastStatus = ok
+          ? '저장 후보에 추가했습니다.'
+          : '저장하지 못했습니다 — 임시 비교 목록에서 해당 후보를 찾을 수 없습니다.';
         upsertCard();
       });
     });
@@ -498,5 +537,5 @@
   }, true);
 
   setInterval(upsertCard, 1000);
-  window.__auctionCandidateStack = { upsertCard, removeRenderedCards, loadStack };
+  window.__auctionCandidateStack = { upsertCard, removeRenderedCards, loadStack, loadSavedCandidates, promoteCandidate, saveCandidate };
 })();

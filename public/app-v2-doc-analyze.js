@@ -74,9 +74,7 @@
     return `
       <div class="v2-doc">
         <div class="v2-doc-head">
-          <span class="v2-eyebrow">문서 분석</span>
           <h3>PDF·텍스트로 권리분석</h3>
-          <p>등기부등본·매각물건명세서·감정평가서 PDF를 올리거나 원문을 붙여넣으면 서버에서 텍스트를 추출해 같은 권리분석 흐름으로 넘깁니다.</p>
         </div>
         <div class="v2-doc-grid">
           <section class="v2-doc-box" data-doc-box="pdf">
@@ -98,7 +96,7 @@
         <div id="v2DocStatus" class="v2-form-message"></div>
         <ul id="v2DocWarnings" class="v2-doc-warnings" hidden></ul>
         <div id="v2DocReview" class="v2-doc-review" hidden></div>
-        <p class="v2-note">업로드한 PDF는 서버에서 텍스트만 추출하며 파일을 저장하지 않습니다. 자동 추출값은 참고용이므로 원본 서류와 대조하세요. 문서의 법원·사건번호가 현재 물건과 일치한다고 확인된 경우에만 현재 물건에 반영하고, 식별 정보가 없는 문서는 현재 금액을 사용하지 않고 별도 문서 사건으로 분리해 분석합니다.</p>
+        <p class="v2-note">PDF는 서버에서 텍스트만 추출하며 파일을 저장하지 않습니다. 법원·사건번호가 현재 물건과 일치한다고 확인된 경우에만 반영합니다.</p>
       </div>
     `;
   }

@@ -152,9 +152,7 @@
     const missingText = snapshot.missing.length ? snapshot.missing.join(' / ') : '주요 누락 항목 없음';
     return `
       <section class="v2-card" id="${CARD_ID}">
-        <span class="v2-badge">데이터 품질</span>
         <h3>판단 신뢰도</h3>
-        <p class="v2-note">현재 입찰 판단이 어느 정도 데이터에 근거하는지 확인합니다. 신뢰도가 낮으면 최종 판단보다 누락 항목 보완이 우선입니다.</p>
         <div class="v2-grid compact">
           <div class="v2-info wide">
             <div class="k">현재 판단 신뢰도</div>

@@ -287,6 +287,46 @@
     return entry?.report ? classifyRights(entry.report) : { ...UNKNOWN_CLEAN };
   }
 
+  // ── 일괄매각 묶음·매각기일 상태 ─────────────────────────
+  function bundleKeyOf(entry) {
+    if (!entry || entry.batchGroup !== true) return '';
+    const itemNos = Array.isArray(entry.batchGroupItemNos) ? entry.batchGroupItemNos.join('-') : '';
+    return `bundle|${clean(entry.court)}|${clean(entry.caseNo)}|${clean(entry.maemulSer) || itemNos}`;
+  }
+
+  function parseSaleDateYmd(value) {
+    const text = clean(value);
+    if (!text) return '';
+    const m = text.match(/(20\d{2})\s*[.\-/]\s*(\d{1,2})\s*[.\-/]\s*(\d{1,2})/) || text.match(/(20\d{2})(\d{2})(\d{2})/);
+    if (!m) return '';
+    const month = Number(m[2]);
+    const day = Number(m[3]);
+    if (month < 1 || month > 12 || day < 1 || day > 31) return '';
+    return `${m[1]}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+  }
+
+  function todayYmdLocal() {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }
+
+  // 매각기일 경과·취하·변경·매각(종결) 여부를 구분한다. 경과·종결 물건은 추천·우선순위에서 제외한다.
+  function saleStatusOf(entry, today = todayYmdLocal()) {
+    const basic = entry?.basic || {};
+    const statusText = [entry?.status, entry?.statusLabel, entry?.caseStatus, basic['진행상태'], basic['사건상태'], basic['상태']]
+      .map(clean).filter(Boolean).join(' ');
+    if (/취하/.test(statusText)) return { key: 'cancelled', label: '취하', excluded: true, reason: '취하된 사건입니다.' };
+    if (/매각\s*완료|낙찰|종국|소유권\s*이전|매각\s*됨/.test(statusText)) return { key: 'sold', label: '매각·종결', excluded: true, reason: '매각·종결된 물건입니다.' };
+    if (/기일\s*변경|변경/.test(statusText)) return { key: 'changed', label: '기일변경', excluded: true, reason: '매각기일이 변경된 물건입니다.' };
+    if (/정지/.test(statusText)) return { key: 'suspended', label: '정지', excluded: true, reason: '정지된 사건입니다.' };
+    const ymd = parseSaleDateYmd(entry?.saleDate);
+    if (!ymd) return { key: 'unknown', label: '기일 미확인', excluded: false, reason: '' };
+    if (ymd < today) return { key: 'past', label: '기일 경과', excluded: true, reason: `매각기일 ${clean(entry.saleDate)}이 지났습니다.` };
+    if (ymd === today) return { key: 'today', label: '오늘 매각', excluded: false, reason: '' };
+    const diff = Math.round((new Date(`${ymd}T00:00:00`) - new Date(`${today}T00:00:00`)) / 86400000);
+    return { key: 'upcoming', label: `D-${diff}`, excluded: false, reason: '', dday: diff };
+  }
+
   // ── 풀 수집 (분석된 사건 + 저장 후보 + 매각기일 임시 후보 + 일괄조회) ──
   function basicFromReport(report, raw, identity) {
     const basic = report?.basic || raw?.basic || {};
@@ -322,6 +362,11 @@
       minBidText: clean(partial.minBidText),
       appraisalText: clean(partial.appraisalText),
       basic: partial.basic && typeof partial.basic === 'object' ? { ...partial.basic } : {},
+      maemulSer: clean(partial.maemulSer),
+      batchGroup: partial.batchGroup === true,
+      batchGroupCount: Number(partial.batchGroupCount || 0),
+      batchGroupItemNos: Array.isArray(partial.batchGroupItemNos) ? partial.batchGroupItemNos.map(clean).filter(Boolean) : [],
+      batchGroupLabel: clean(partial.batchGroupLabel),
       sample: Boolean(partial.sample === true || report?.sample === true),
       report,
       sources,
@@ -332,6 +377,7 @@
       tenantCount: report && Array.isArray(report.tenants) ? report.tenants.length : 0,
       malsoDate: report ? clean(report.malso?.date) : '',
     };
+    entry.bundleKey = bundleKeyOf(entry);
     return entry;
   }
 
@@ -353,6 +399,20 @@
       if (!clean(mergedBasic[key]) && clean(value)) mergedBasic[key] = value;
     });
     target.basic = mergedBasic;
+    if (incoming.batchGroup && !target.batchGroup) {
+      target.batchGroup = true;
+      target.batchGroupCount = incoming.batchGroupCount || target.batchGroupCount;
+      target.batchGroupItemNos = incoming.batchGroupItemNos || target.batchGroupItemNos;
+      target.batchGroupLabel = incoming.batchGroupLabel || target.batchGroupLabel;
+      target.maemulSer = incoming.maemulSer || target.maemulSer;
+    }
+    if (incoming.bundleKey) {
+      target.bundleKey = incoming.bundleKey;
+      target.batchGroup = true;
+      const mergedNos = Array.from(new Set([...(target.batchGroupItemNos || []), ...(incoming.batchGroupItemNos || [])]));
+      if (mergedNos.length) target.batchGroupItemNos = mergedNos;
+      target.batchGroupCount = Math.max(Number(target.batchGroupCount || 0), mergedNos.length ? mergedNos.length : Number(incoming.batchGroupCount || 0));
+    }
     target.sources = Array.from(new Set([...(target.sources || []), ...(incoming.sources || [])]));
     if (incoming.savedAt && String(incoming.savedAt) > String(target.savedAt || '')) target.savedAt = incoming.savedAt;
     if (incoming.report) {
@@ -373,7 +433,7 @@
       const caseNo = clean(partial.caseNo);
       if (!caseNo) return;
       const entry = makeEntry(partial);
-      const existing = list.find((item) => sameCaseIdentity(item, entry));
+      const existing = list.find((item) => (entry.bundleKey && item.bundleKey === entry.bundleKey) || sameCaseIdentity(item, entry));
       if (existing) mergeEntry(existing, entry);
       else list.push(entry);
     };
@@ -409,6 +469,11 @@
         failCount: item.failCount,
         minBidText: item.minBid,
         appraisalText: item.appraisal,
+        maemulSer: item.maemulSer,
+        batchGroup: item.batchGroup === true,
+        batchGroupCount: item.batchGroupCount,
+        batchGroupItemNos: item.batchGroupItemNos,
+        batchGroupLabel: item.batchGroupLabel,
         source: '저장 후보',
         origin: 'saved',
         savedAt: clean(item.savedAt || item.addedAt),
@@ -429,6 +494,11 @@
         failCount: item.failCount,
         minBidText: item.minBid,
         appraisalText: item.appraisal,
+        maemulSer: item.maemulSer,
+        batchGroup: item.batchGroup === true,
+        batchGroupCount: item.batchGroupCount,
+        batchGroupItemNos: item.batchGroupItemNos,
+        batchGroupLabel: item.batchGroupLabel,
         source: '매각기일 후보',
         origin: 'date',
         savedAt: clean(item.addedAt),
@@ -715,6 +785,8 @@
     const region = clean(f.region) && f.region !== 'all' ? clean(f.region) : '';
     const type = clean(f.propertyType) && f.propertyType !== 'all' ? clean(f.propertyType) : '';
     const filtered = list.filter((entry) => {
+      // 매각기일 경과·취하·변경·매각(종결) 물건은 신규 추천·우선순위에서 제외한다.
+      if (saleStatusOf(entry).excluded) return false;
       const cleanInfo = entry.cleanInfo || classifyEntry(entry);
       if (cleanOnly && cleanInfo.status !== 'clean') return false;
       // 입찰 예정가가 최저가 미만인 후보는 추천에서 제외한다.
@@ -872,6 +944,31 @@
     `;
   }
 
+  function saleStatusTagHtml(entry) {
+    const st = saleStatusOf(entry);
+    if (st.key === 'unknown') return '';
+    const danger = ['past', 'cancelled', 'changed', 'sold', 'suspended'].includes(st.key);
+    const cls = danger ? ' danger' : (st.key === 'today' ? ' today' : ' muted');
+    const text = st.key === 'past' ? `기일 경과 (${entry.saleDate})`
+      : (st.key === 'today' ? `오늘 매각 (${entry.saleDate})`
+        : (st.key === 'upcoming' ? `매각 ${entry.saleDate} · ${st.label}` : `${st.label} (${entry.saleDate})`));
+    return `<span class="v2-pick-tag${cls}">${esc(text)}</span>`;
+  }
+
+  function bundleTagHtml(entry) {
+    if (!entry?.batchGroup) return '';
+    const nos = (entry.batchGroupItemNos || []).join('·');
+    return `<span class="v2-pick-tag bundle">일괄매각 묶음 ${entry.batchGroupCount || (entry.batchGroupItemNos || []).length}개${nos ? ` · 물건 ${nos}번` : ''}</span>`;
+  }
+
+  function bundleMetaLabel(entry) {
+    if (entry?.batchGroup) {
+      const nos = (entry.batchGroupItemNos || []).join('·');
+      return nos ? `물건 ${nos}번 묶음` : '일괄매각 묶음';
+    }
+    return entry?.itemNo ? `물건 ${entry.itemNo}번` : '';
+  }
+
   function renderPickCard(entry, index) {
     const cls = entry.cleanInfo || classifyEntry(entry);
     const roi = entry.roiInfo || null;
@@ -894,22 +991,24 @@
     const profit = roi?.available
       ? `<strong class="${Number(roi.afterTaxProfit) < 0 ? 'neg' : ''}">${esc(formatKoreanMoney(roi.afterTaxProfit))}</strong>${profitGrade ? ` <span class="v2-profit-grade ${esc(profitGrade.key)}" title="${esc(profitGrade.range)}">${esc(profitGrade.label)}</span>` : ''}`
       : '<strong class="muted">-</strong>';
-    const metaParts = [entry.court, entry.itemNo ? `물건 ${entry.itemNo}번` : '', entry.address].filter(Boolean);
+    const metaParts = [entry.court, bundleMetaLabel(entry), entry.address].filter(Boolean);
     const sourcesText = (entry.sources || []).join(' · ');
     return `
       <article class="v2-pick-card" data-pick-card="1" data-pick-rank="${index + 1}">
         <div class="v2-pick-head">
           <div class="v2-pick-title-wrap">
             <span class="v2-pick-rank">${index + 1}번 PICK</span>
-            <h3 class="v2-pick-case">${esc(entry.caseNo || '사건번호 확인 필요')}${entry.itemNo ? ` · 물건 ${esc(entry.itemNo)}번` : ''}</h3>
+            <h3 class="v2-pick-case">${esc(entry.caseNo || '사건번호 확인 필요')}${entry.batchGroup ? ` · 일괄매각 묶음` : (entry.itemNo ? ` · 물건 ${esc(entry.itemNo)}번` : '')}</h3>
           </div>
           ${cleanBadgeHtml(cls)}
         </div>
         <p class="v2-pick-meta">${esc(metaParts.join(' · ') || '법원·주소 확인 필요')}</p>
         <div class="v2-pick-tags">
           ${entry.usage ? `<span class="v2-pick-tag">${esc(entry.usage)}</span>` : ''}
+          ${bundleTagHtml(entry)}
           ${yearPill}
           ${entry.saleDate ? `<span class="v2-pick-tag muted">매각 ${esc(entry.saleDate)}</span>` : ''}
+          ${saleStatusTagHtml(entry)}
         </div>
         ${yearNote}
         <div class="v2-pick-metrics">
@@ -947,20 +1046,22 @@
     const minBidNum = parseWon(entry.minBidText);
     const appraisalNum = parseWon(entry.appraisalText);
     const { minBidRate, discountRate } = freshRateText(entry);
-    const metaParts = [entry.court, entry.itemNo ? `물건 ${entry.itemNo}번` : '물건번호 미확인', entry.address].filter(Boolean);
+    const metaParts = [entry.court, bundleMetaLabel(entry) || '물건번호 미확인', entry.address].filter(Boolean);
     return `
       <article class="v2-pick-card v2-pick-fresh-card" data-pick-fresh-card="1" data-pick-fresh-rank="${index + 1}">
         <div class="v2-pick-head">
           <div class="v2-pick-title-wrap">
             <span class="v2-pick-rank">신규 추천 ${index + 1}</span>
-            <h3 class="v2-pick-case">${esc(entry.caseNo || '사건번호 확인 필요')}${entry.itemNo ? ` · 물건 ${esc(entry.itemNo)}번` : ''}</h3>
+            <h3 class="v2-pick-case">${esc(entry.caseNo || '사건번호 확인 필요')}${entry.batchGroup ? ` · 일괄매각 묶음` : (entry.itemNo ? ` · 물건 ${esc(entry.itemNo)}번` : '')}</h3>
           </div>
           <span class="v2-clean-badge unknown">권리 미확인</span>
         </div>
         <p class="v2-pick-meta">${esc(metaParts.join(' · ') || '법원·주소 확인 필요')}</p>
         <div class="v2-pick-tags">
           ${entry.usage ? `<span class="v2-pick-tag">${esc(entry.usage)}</span>` : ''}
+          ${bundleTagHtml(entry)}
           ${entry.saleDate ? `<span class="v2-pick-tag muted">매각 ${esc(entry.saleDate)}</span>` : ''}
+          ${saleStatusTagHtml(entry)}
           ${entry.failCount ? `<span class="v2-pick-tag muted">유찰 ${esc(String(entry.failCount).replace(/[^0-9]/g, ''))}회</span>` : ''}
         </div>
         <div class="v2-pick-metrics">
@@ -980,7 +1081,7 @@
             <small>감정가 ${appraisalNum ? esc(formatKoreanMoney(appraisalNum)) : '-'}</small>
           </div>
         </div>
-        <p class="v2-pick-reason unknown">감정가·최저가·유찰횟수 기준 신규 후보입니다. 권리분석·실거래가 확인 전이라 안전·수익 판정이 아닙니다.</p>
+        <p class="v2-pick-reason unknown">권리분석 전 · 안전·수익 판정 아님</p>
         <div class="v2-pick-actions">
           <button type="button" class="v2-btn v2-pick-open-btn" data-pick-open="${esc(entry.caseNo || '')}" data-pick-item="${esc(entry.itemNo || '')}" data-pick-court="${esc(entry.court || '')}" data-pick-year="${esc(parsed.year)}" data-pick-serial="${esc(parsed.serial)}">기본정보 조회 후 검토</button>
           ${entry.sources?.length ? `<span class="v2-pick-source">${esc(entry.sources.join(' · '))}</span>` : ''}
@@ -1048,11 +1149,18 @@
   function freshCandidates(entries, active, limit = MAX_PICKS) {
     // 권리분석 전 신규 후보는 권리클린·최소 수익률 필터의 대상이 아니다.
     if (active.cleanOnly || Number(active.minRoi) > 0) return [];
+    const seen = new Set();
     const list = (Array.isArray(entries) ? entries : []).filter((entry) => {
       if (!entry || entry.itemSelectionRequired) return false;
+      if (saleStatusOf(entry).excluded) return false;
+      // 일괄매각 묶음은 한 번만 추천한다.
+      const bundleOrKey = entry.bundleKey || `${clean(entry.court)}|${clean(entry.caseNo)}|${clean(entry.itemNo)}`;
+      if (seen.has(bundleOrKey)) return false;
       if (active.region && active.region !== 'all' && regionOf(entry) !== active.region) return false;
       if (active.propertyType && active.propertyType !== 'all' && propertyTypeKeyOf(entry) !== active.propertyType) return false;
-      return Boolean(parseWon(entry.minBidText) && parseWon(entry.appraisalText));
+      if (!(parseWon(entry.minBidText) && parseWon(entry.appraisalText))) return false;
+      seen.add(bundleOrKey);
+      return true;
     });
     list.sort((a, b) => freshScore(b) - freshScore(a) || clean(a.caseNo).localeCompare(clean(b.caseNo)));
     return list.slice(0, limit);
@@ -1074,12 +1182,14 @@
       region: filters.region !== 'all' && regions[filters.region] ? filters.region : 'all',
       propertyType: filters.propertyType !== 'all' && (typeCounts[filters.propertyType] || 0) > 0 ? filters.propertyType : 'all',
     };
-    const rankedEntries = entries.filter(isRankedEntry);
-    const freshEntries = entries.filter((entry) => !isRankedEntry(entry));
+    const excludedEntries = entries.filter((entry) => saleStatusOf(entry).excluded);
+    const activeEntries = entries.filter((entry) => !saleStatusOf(entry).excluded);
+    const rankedEntries = activeEntries.filter(isRankedEntry);
+    const freshEntries = activeEntries.filter((entry) => !isRankedEntry(entry));
     const filtered = filterPicks(rankedEntries, active, 0);
     const top = filtered.slice(0, MAX_PICKS);
     const fresh = freshCandidates(freshEntries, active, MAX_PICKS);
-    return { entries, total: entries.length, rankedTotal: rankedEntries.length, freshTotal: freshEntries.length, filteredCount: filtered.length, top, fresh, regions, regionList, typeCounts, active };
+    return { entries, total: entries.length, rankedTotal: rankedEntries.length, freshTotal: freshEntries.length, filteredCount: filtered.length, top, fresh, excluded: excludedEntries, regions, regionList, typeCounts, active };
   }
 
   function renderControls(view) {
@@ -1098,9 +1208,7 @@
       <div class="v2-card" id="v2PickControlsCard">
         <div class="v2-card-head">
           <div>
-            <span class="v2-eyebrow">PICK</span>
             <h3>오늘의 PICK</h3>
-            <p>내 저장·분석 후보의 검토 순위와, 아직 권리분석 전인 매각기일 신규 추천을 구분해 보여줍니다.</p>
           </div>
         </div>
         <div class="v2-pick-filters">
@@ -1110,42 +1218,77 @@
           <label class="v2-pick-filter"><span>물건종류</span><select data-pick-type>${typeOptions}</select></label>
           ${anyFilter ? '<button type="button" class="v2-small-btn v2-pick-reset-btn" data-pick-reset-filters>필터 초기화</button>' : ''}
         </div>
-        <p class="v2-pick-summary" id="v2PickSummary">분석·저장 후보 ${view.rankedTotal}건 중 조건 충족 ${view.filteredCount}건 · 상위 ${view.top.length}건 / 신규 추천 ${view.fresh.length}건</p>
-        <p class="v2-note">수익률은 입찰가·필요 현금 계산과 같은 세후 순수익 ÷ 투입 현금 기준입니다. 저장된 입찰 예정가·목표 매도가가 있으면 그것을 쓰고, 없으면 최저매각가 낙찰과 기본 대출 한도를 가정합니다. 실거래·목표 매도가가 없으면 감정가 기준 참고로만 표시하며 실제 시세 수익률이 아닙니다.</p>
+        <p class="v2-pick-summary" id="v2PickSummary">분석·저장 후보 ${view.rankedTotal}건 중 조건 충족 ${view.filteredCount}건 · 상위 ${view.top.length}건 / 신규 추천 ${view.fresh.length}건${view.excluded?.length ? ` · 기일 경과·종결 제외 ${view.excluded.length}건` : ''}</p>
+        <p class="v2-note">수익률 = 세후 순수익 ÷ 투입 현금. 실거래·목표 매도가가 없으면 감정가 기준 참고값입니다.</p>
       </div>
     `;
   }
 
+  function renderExcludedSection(entries) {
+    if (!entries.length) return '';
+    return `
+      <section class="v2-pick-view" id="v2PickExcludedView">
+        <div class="v2-pick-view-head">
+          <div>
+            <h3>기일 경과·종결 (추천 제외) <span class="v2-pick-count">${entries.length}건</span></h3>
+            <p>매각기일이 지났거나 취하·변경·매각된 물건입니다. 신규 추천과 우선순위에서 제외했습니다.</p>
+          </div>
+        </div>
+        <div class="v2-pick-list">
+          ${entries.map((entry) => {
+            const st = saleStatusOf(entry);
+            const meta = [entry.court, bundleMetaLabel(entry), entry.address].filter(Boolean).join(' · ');
+            return `<article class="v2-pick-card v2-pick-excluded-card" data-pick-excluded-card="1">
+              <div class="v2-pick-head">
+                <div class="v2-pick-title-wrap">
+                  <span class="v2-pick-rank">${esc(st.label)}</span>
+                  <h3 class="v2-pick-case">${esc(entry.caseNo || '사건번호 확인 필요')}${entry.batchGroup ? ' · 일괄매각 묶음' : (entry.itemNo ? ` · 물건 ${esc(entry.itemNo)}번` : '')}</h3>
+                </div>
+                <span class="v2-clean-badge review">추천 제외</span>
+              </div>
+              <p class="v2-pick-meta">${esc(meta || '법원·주소 확인 필요')}</p>
+              <div class="v2-pick-tags">
+                ${entry.saleDate ? `<span class="v2-pick-tag danger">매각 ${esc(entry.saleDate)}</span>` : ''}
+                ${saleStatusTagHtml(entry)}
+              </div>
+              <p class="v2-pick-reason review">${esc(st.reason || '기일 경과·종결 물건은 추천에서 제외됩니다.')}</p>
+            </article>`;
+          }).join('')}
+        </div>
+      </section>`;
+  }
+
   function renderResults(view) {
+    const excludedHtml = renderExcludedSection(view.excluded || []);
     if (!view.total) return renderEmptyState();
-    if (!view.top.length && !view.fresh.length) return renderFilteredEmptyState(view.total);
+    if (!view.top.length && !view.fresh.length) return `${renderFilteredEmptyState(view.total)}${excludedHtml}`;
     const rankedHtml = view.top.length ? `
       <section class="v2-pick-view" id="v2PickView">
         <div class="v2-pick-view-head">
           <div>
             <h3>내 저장 후보 순위 <span class="v2-pick-count">${view.top.length}건</span></h3>
-            <p>내 저장·분석 후보를 권리클린 → 시세 기준 수익률 순으로 정렬했습니다. 조건 충족 ${view.filteredCount}건 중 상위 ${view.top.length}건입니다.</p>
+            <p>권리클린 → 수익률 순 · 조건 충족 ${view.filteredCount}건 중 상위 ${view.top.length}건</p>
           </div>
         </div>
         <div class="v2-pick-list">
           ${view.top.map((entry, index) => renderPickCard(entry, index)).join('')}
         </div>
-        <p class="v2-pick-footnote">권리클린은 입력값 기준 권리분석 결과(위험도 낮음·인수금 0원)로 판단한 참고 표시입니다. 입찰 전 등기부·매각물건명세서·전입세대열람 원문을 다시 확인하세요.</p>
+        <p class="v2-pick-footnote">권리클린은 입력값 기준 참고 표시입니다. 입찰 전 등기부·명세서 원문을 확인하세요.</p>
       </section>` : '';
     const freshHtml = view.fresh.length ? `
       <section class="v2-pick-view" id="v2PickFreshView">
         <div class="v2-pick-view-head">
           <div>
             <h3>신규 추천 <span class="v2-pick-count">${view.fresh.length}건</span></h3>
-            <p>매각기일 추천·일괄조회에서 들어온 권리분석 전 후보입니다. 감정가 대비 최저가율·할인율·유찰횟수만 비교했으며 안전·수익 판정이 아닙니다.</p>
+            <p>권리분석 전 후보 · 최저가율·할인율·유찰횟수 기준</p>
           </div>
         </div>
         <div class="v2-pick-list">
           ${view.fresh.map((entry, index) => renderFreshCard(entry, index)).join('')}
         </div>
-        <p class="v2-pick-footnote">신규 추천은 권리·점유·시세 확인 전입니다. 기본정보 조회 후 물건번호를 확인하고 권리분석을 실행해야 검토 순위에 들어갑니다.</p>
+        <p class="v2-pick-footnote">기본정보 조회 후 권리분석을 실행해야 검토 순위에 들어갑니다.</p>
       </section>` : '';
-    return `${rankedHtml}${freshHtml}`;
+    return `${rankedHtml}${freshHtml}${excludedHtml}`;
   }
 
   function resultSignature(view) {
@@ -1153,7 +1296,9 @@
       revision, JSON.stringify(filters), view.total, view.filteredCount,
       view.top.map((e) => [e.caseNo, e.itemNo, e.court, e.cleanInfo?.status, e.cleanInfo?.reason, e.roiInfo?.available ? Math.round(Number(e.roiInfo.roi) * 10) : 'x', e.roiInfo?.basis, e.roiInfo?.salePrice, e.roiInfo?.plannedBid, e.address, e.usage, e.saleDate].join('~')).join('|'),
       'fresh',
-      view.fresh.map((e) => [e.caseNo, e.itemNo, e.court, e.minBidText, e.appraisalText, e.failCount, e.address, e.usage, e.saleDate].join('~')).join('|'),
+      view.fresh.map((e) => [e.caseNo, e.itemNo, e.court, e.minBidText, e.appraisalText, e.failCount, e.address, e.usage, e.saleDate, e.bundleKey, saleStatusOf(e).key].join('~')).join('|'),
+      'excluded',
+      (view.excluded || []).map((e) => [e.caseNo, e.itemNo, e.court, e.saleDate, saleStatusOf(e).key].join('~')).join('|'),
     ].join('||');
   }
 
@@ -1336,6 +1481,10 @@
     sameCaseIdentity,
     freshCandidates,
     freshScore,
+    saleStatusOf,
+    parseSaleDateYmd,
+    todayYmdLocal,
+    bundleKeyOf,
     roiForEntry,
     roiForCase,
     collectPool,

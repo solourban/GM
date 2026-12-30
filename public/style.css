@@ -1913,3 +1913,39 @@ input, select, button { font-family: inherit; font-size: inherit; color: inherit
   .v2-bid-preset-row .v2-secondary-btn { flex: 1 1 100%; }
   .v2-profit-grade { font-size: 11px; padding: 2px 7px; margin-left: 4px; }
 }
+
+/* 입력 오류(범위 초과·음수) — 계산 중단 안내 */
+.v2-bid-error { margin: 10px 0 0; padding: 10px 12px; border: 1px solid #f3c4bd; border-radius: 10px; background: #fff5f3; color: #9f2d20; font-size: 13px; font-weight: 700; line-height: 1.5; }
+.v2-bid-error[hidden] { display: none; }
+
+/* 온비드 물건관리번호 묶음·회차 펼침 */
+.v2-onbid-rounds { margin-top: 8px; }
+.v2-onbid-rounds > summary { cursor: pointer; font-size: 12px; font-weight: 700; color: var(--ink-2); }
+.v2-onbid-round-list { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; }
+.v2-onbid-round { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; }
+.v2-onbid-round-head { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; font-weight: 700; }
+.v2-onbid-round-grid { display: flex; flex-wrap: wrap; gap: 6px 12px; margin-top: 4px; font-size: 12px; color: var(--ink-2); }
+.v2-onbid-round-grid b { color: var(--ink); }
+
+/* ── UX/UI 정리: 장식용 그라데이션·그림자·과한 배지 축소 ── */
+.hero, body .hero { background: #0b3d2e; }
+.v2-case-hero { background: #0b3d2e; }
+.site-header { box-shadow: none; }
+.v2-card, .v2-result-card { box-shadow: none; border-color: var(--line); border-radius: 14px; }
+.v2-result-card { box-shadow: none; }
+.v2-btn { box-shadow: none; }
+.v2-btn:hover:not(:disabled), .btn-analyze:hover { transform: none; box-shadow: none; }
+.v2-tabs { border: 0; background: transparent; box-shadow: none; padding: 0; }
+.v2-tab.active { box-shadow: none; }
+.v2-badge { background: transparent; color: var(--ink-3); padding: 0; border-radius: 0; font-size: 11.5px; font-weight: 700; }
+.v2-eyebrow { display: none; }
+.v2-entry-grid { gap: 8px; }
+.v2-entry-card { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; gap: 2px; }
+.v2-entry-card.is-current { box-shadow: none; border-color: var(--accent); background: var(--accent-soft); }
+.v2-entry-step { color: var(--ink-3); font-size: 11px; font-weight: 700; }
+.v2-pick-card { box-shadow: none; border-radius: 14px; }
+.v2-pick-rank { background: transparent; padding: 0; color: var(--ink-3); font-weight: 700; }
+.v2-pick-tag.danger { background: var(--danger-bg); color: var(--danger); }
+.v2-pick-tag.today { background: #fff8e6; color: #8a5a00; }
+.v2-pick-tag.bundle { background: var(--accent-soft); color: var(--accent); }
+.v2-pick-filter select:focus, .v2-field input:focus, .v2-field select:focus { box-shadow: none; }

@@ -696,13 +696,26 @@
     `;
   }
 
+  function riskNoteHtml(note, index) {
+    return `
+      <article class="v2-spec-candidate takeover" data-spec-risk-note="1">
+        <div class="v2-spec-candidate-head">
+          <strong>위험 참고 문구 ${index + 1}</strong>
+          <span>참고</span>
+        </div>
+        <p class="v2-spec-phrase">${esc(note.phrase || '')}</p>
+      </article>
+    `;
+  }
+
   function renderReview(result) {
     const candidates = result?.candidates || {};
     const occupants = Array.isArray(candidates.occupants) ? candidates.occupants : [];
     const specialRights = Array.isArray(candidates.specialRights) ? candidates.specialRights : [];
     const takeoverPhrases = Array.isArray(candidates.takeoverPhrases) ? candidates.takeoverPhrases : [];
+    const riskNotes = Array.isArray(candidates.riskNotes) ? candidates.riskNotes : [];
     const warnings = Array.isArray(result?.warnings) ? result.warnings : [];
-    const count = occupants.length + specialRights.length + takeoverPhrases.length;
+    const count = occupants.length + specialRights.length + takeoverPhrases.length + riskNotes.length;
 
     if (result?.stats?.rejected) {
       return `<div class="v2-spec-empty warn"><strong>추출하지 않았습니다.</strong><p>${esc(warningLabel(warnings[0]))}</p></div>`;
@@ -723,7 +736,7 @@
       ${confirmedReviewHtml()}
       <div class="v2-spec-review-summary">
         <strong>후보 ${count}건</strong>
-        <span>임차·점유 ${occupants.length} · 특수권리 ${specialRights.length} · 인수 문구 ${takeoverPhrases.length}</span>
+        <span>임차·점유 ${occupants.length} · 특수권리 ${specialRights.length} · 인수 문구 ${takeoverPhrases.length}${riskNotes.length ? ` · 위험 참고 ${riskNotes.length}` : ''}</span>
       </div>
       ${clean(result?.context?.claimDeadline) ? `<p class="v2-note" data-spec-context="claimDeadline">문서 배당요구종기: ${esc(clean(result.context.claimDeadline))} — 배당요구일과 비교해 종기 충족 여부를 판정합니다.</p>` : ''}
       ${warnings.length ? `<div class="v2-spec-warnings">${warnings.map((warning) => `<span>${esc(warningLabel(warning))}</span>`).join('')}</div>` : ''}
@@ -731,6 +744,7 @@
         ${occupants.map(occupantHtml).join('')}
         ${specialRights.map(specialRightHtml).join('')}
         ${takeoverPhrases.map(takeoverHtml).join('')}
+        ${riskNotes.map(riskNoteHtml).join('')}
       </div>
     `;
   }

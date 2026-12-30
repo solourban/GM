@@ -117,6 +117,24 @@
     return matched > 0 ? matched : state.items.length;
   }
 
+  // 일괄매각 묶음(같은 사건·같은 maemulSer)은 추천 목록에서 한 건으로 묶고, 묶음 전체 가격은 한 번만 보여준다.
+  function collapseBundleItems(items) {
+    const out = [];
+    const seen = new Map();
+    (Array.isArray(items) ? items : []).forEach((item) => {
+      if (!item || item.batchGroup !== true) {
+        out.push(item);
+        return;
+      }
+      const key = `${item.boCd || item.court || ''}|${clean(item.caseNo)}|${clean(item.maemulSer) || clean(item.itemNo)}`;
+      if (seen.has(key)) return;
+      const clone = { ...item, batchGroupItemNos: Array.isArray(item.batchGroupItemNos) ? [...item.batchGroupItemNos] : [] };
+      seen.set(key, clone);
+      out.push(clone);
+    });
+    return out;
+  }
+
   function visibleItems() {
     const filtered = propertyTypes()?.filter(state.items, state.propertyType) || [...state.items];
     const sorted = [...filtered];
@@ -126,7 +144,7 @@
       if (state.sortMode === 'failCount') return Number(b.failCount || 0) - Number(a.failCount || 0);
       return Number(b.score || 0) - Number(a.score || 0);
     });
-    return sorted;
+    return collapseBundleItems(sorted);
   }
 
   function findDatePanel() {
@@ -316,7 +334,7 @@
               </div>
               ${item.batchGroup ? `<p class="v2-note" style="margin:6px 0 0;">${esc(item.batchGroupLabel || `일괄매각 묶음 ${item.batchGroupCount}건`)}</p>` : ''}
               <p class="v2-date-item-reasons">${esc(reasons || '추가 확인 필요')}</p>
-              <button type="button" class="v2-small-btn" data-date-search-case="${esc(item.caseNo || '')}" data-date-search-item="${esc(item.itemNo || '')}" data-date-search-court="${esc(item.court || state.meta?.court || state.form.court || '')}" data-date-search-address="${esc(item.address || '')}" ${disabled}>이 물건 조회</button>
+              <button type="button" class="v2-small-btn" data-date-search-case="${esc(item.caseNo || '')}" data-date-search-item="${esc(item.itemNo || '')}" data-date-search-court="${esc(item.court || state.meta?.court || state.form.court || '')}" data-date-search-address="${esc(item.address || '')}" data-date-search-maemul="${esc(item.maemulSer || '')}" data-date-search-batch="${item.batchGroup ? '1' : '0'}" data-date-search-batch-count="${esc(item.batchGroupCount || '')}" data-date-search-batch-items="${esc((item.batchGroupItemNos || []).join(','))}" data-date-search-batch-label="${esc(item.batchGroupLabel || '')}" ${disabled}>이 물건 조회</button>
             </article>
           `;
         }).join('')}
@@ -350,7 +368,7 @@
                   <td>${percent(candidateMinBidRate(item))}<br><small>할인 ${percent(candidateDiscountRate(item))}</small></td>
                   <td>${esc(item.failCount ?? '-')}</td>
                   <td>${esc(Array.isArray(item.reasons) ? item.reasons.join(', ') : '')}</td>
-                  <td><button type="button" class="v2-small-btn" data-date-search-case="${esc(item.caseNo || '')}" data-date-search-item="${esc(item.itemNo || '')}" data-date-search-court="${esc(item.court || state.meta?.court || state.form.court || '')}" data-date-search-address="${esc(item.address || '')}" ${disabled}>이 물건 조회</button></td>
+                  <td><button type="button" class="v2-small-btn" data-date-search-case="${esc(item.caseNo || '')}" data-date-search-item="${esc(item.itemNo || '')}" data-date-search-court="${esc(item.court || state.meta?.court || state.form.court || '')}" data-date-search-address="${esc(item.address || '')}" data-date-search-maemul="${esc(item.maemulSer || '')}" data-date-search-batch="${item.batchGroup ? '1' : '0'}" data-date-search-batch-count="${esc(item.batchGroupCount || '')}" data-date-search-batch-items="${esc((item.batchGroupItemNos || []).join(','))}" data-date-search-batch-label="${esc(item.batchGroupLabel || '')}" ${disabled}>이 물건 조회</button></td>
                 </tr>
               `;
             }).join('')}
@@ -399,7 +417,7 @@
         <section class="v2-result-card" id="v2DateResultCard">
           <span class="v2-badge">매각기일</span>
           <h3>조회 결과</h3>
-          <p class="v2-note" data-date-count-line>${esc(state.meta?.court || state.form.court)} ${displayDate(state.meta?.start || '')} ~ ${displayDate(state.meta?.end || '')} / 전체 ${totalMatchedCount()}개 물건 중 ${displayItems.length}건 표시${state.meta?.maxItemsPerCase ? ` (사건당 최대 ${esc(state.meta.maxItemsPerCase)}건)` : ''}</p>
+          <p class="v2-note" data-date-count-line>${esc(state.meta?.court || state.form.court)} ${displayDate(state.meta?.start || '')} ~ ${displayDate(state.meta?.end || '')} / 전체 ${totalMatchedCount()}개 물건 중 ${displayItems.length}건 표시${state.meta?.maxItemsPerCase ? ` (사건당 최대 ${esc(state.meta.maxItemsPerCase)}건)` : ''}${state.items.length > displayItems.length ? ` · 일괄매각 묶음 ${state.items.length - displayItems.length}건 접음` : ''}</p>
           <p class="v2-note" data-date-source-line>출처: ${esc(state.meta?.source?.provider || '대법원 법원경매정보 매각기일 목록')} · 조회 시점: ${esc(formatFetchedAt(state.meta?.fetchedAt))}${state.meta?.extractedCount && state.meta.extractedCount !== state.meta.matchedCount ? ` · 응답 물건 ${esc(state.meta.extractedCount)}개 중 조건 충족 ${esc(state.meta.matchedCount)}개` : ''}</p>
           <p class="v2-note">검증 상태: 요청 법원과 응답 법원이 다르면 결과를 표시하지 않습니다. 목록의 유찰횟수는 회차-1 기준(기본정보와 동일)이며, 할인율 = 1 − 최저가율입니다.</p>
           ${renderSortControls(state.items)}
@@ -654,5 +672,6 @@
     render(panel);
   }
 
+  window.__auctionDate = { collapseBundleItems, visibleItems };
   setInterval(mount, 500);
 })();
