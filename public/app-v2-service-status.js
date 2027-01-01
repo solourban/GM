@@ -164,7 +164,6 @@
   function renderLoading() {
     return `
       <section class="v2-card" id="${CARD_ID}">
-        <span class="v2-badge">연동 상태</span>
         <h3>서비스 연동 상태</h3>
         <p class="v2-note">서버와 외부 API 설정 상태를 확인하고 있습니다.</p>
       </section>
@@ -177,7 +176,6 @@
     const requestId = clean(health?.requestId || config?.requestId || version?.requestId || dataSources?.requestId || '');
     return `
       <section class="v2-card" id="${CARD_ID}">
-        <span class="v2-badge">연동 상태</span>
         <h3>서비스 운영 상태</h3>
         <p class="v2-note">서버, 외부 API, 원격 기능 설정, 데이터 출처 공개 상태를 확인합니다.</p>
         <div class="v2-grid compact">

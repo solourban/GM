@@ -259,7 +259,7 @@
     ].join('|'), `
       <span class="v2-badge">입찰 판단</span>
       <h3>입찰 전 핵심 요약</h3>
-      <p class="v2-note">권리분석 결과를 입찰 판단 기준으로 다시 정리한 요약입니다. 원본 서류 확인을 대체하지 않습니다.</p>
+      <p class="v2-note">원본 서류 확인을 대체하지 않는 참고 요약입니다.</p>
       ${decisionStrip('이번 판단', decision, toneForRisk(level, report))}
       <div class="v2-grid four">
         <div class="v2-info-box"><span>위험도</span><strong>${esc(riskLabel(level, report))}</strong></div>
@@ -426,7 +426,6 @@
     setCardHtml(card, items.join('|'), `
       <span class="v2-badge">확인 목록</span>
       <h3>입찰 전 확인 체크리스트</h3>
-      <p class="v2-note">분석 결과에서 파생된 확인 항목입니다. 입찰 전 원본 서류와 현장 확인 기준으로 하나씩 점검하세요.</p>
       ${decisionStrip('체크 시작점', `${items.length}개 항목을 원본 서류와 현장 확인 기준으로 다시 확인하세요.`, 'neutral')}
       <ul class="v2-list">
         ${items.map((item) => `<li>□ ${esc(item)}</li>`).join('')}

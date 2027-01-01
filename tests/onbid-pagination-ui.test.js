@@ -95,8 +95,7 @@ async function main() {
   ['20건씩', '50건씩', '100건씩'].forEach((label) => {
     assert.ok(panelHtml.includes(label), `조회건수 옵션 ${label}`);
   });
-  assert.ok(panelHtml.includes('이전/다음 페이지로 이동합니다'), '페이지 이동 안내 문구');
-  assert.ok(panelHtml.includes('페이지당 20건씩 조회하고'), '페이지당 건수 안내');
+  assert.ok(panelHtml.includes('data-onbid-field="numOfRows"') && panelHtml.includes('20건씩'), '페이지당 건수 선택 유지');
   console.log('✓ 검색 조건 폼에 재산유형·조회대상·조회건수 셀렉트 추가');
 
   // 5) 결과 상단/하단 페이지네이션과 버튼 상태

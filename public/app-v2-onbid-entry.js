@@ -93,7 +93,7 @@
   }
 
   function apiStatusMeta(ready = Boolean(onbidState.config?.hasOnbid)) {
-    if (!ready) return { key: 'unknown', label: '미확인 (키 미설정)', tone: 'unknown', detail: 'ONBID_API_KEY를 설정하면 실제 호출 상태를 확인할 수 있습니다.' };
+    if (!ready) return { key: 'unknown', label: '미확인 (키 미설정)', tone: 'unknown', detail: '온비드 API 키 미설정 — 서버 설정 필요' };
     if (onbidState.apiStatus === 'ok') return { key: 'ok', label: '정상', tone: 'no', detail: '마지막 온비드 API 호출이 정상 응답했습니다.' };
     if (onbidState.apiStatus === 'error') {
       const status = Number(onbidState.apiHttpStatus) || 0;
@@ -234,7 +234,7 @@
       ]
       : [
         '시·도만 남기고 시·군·구, 키워드, 입찰기간을 비워 다시 조회',
-        'ONBID_API_KEY 설정과 공공데이터포털 활용 신청 상태 확인',
+        '온비드 API 키 설정과 공공데이터포털 활용 신청 상태 확인',
         '온비드 원문 사이트에서 같은 조건으로 결과가 존재하는지 확인',
       ];
     return `
@@ -573,7 +573,7 @@
   async function runSearch(options = {}) {
     if (!onbidState.config?.hasOnbid) {
       onbidState.status = 'error';
-      onbidState.error = 'ONBID_API_KEY 설정 후 검색할 수 있습니다.';
+      onbidState.error = '온비드 API 키 미설정 — 서버 설정 필요';
       renderIntoDom();
       return;
     }
@@ -684,7 +684,7 @@
   function retrySearch() {
     if (!onbidState.config?.hasOnbid) {
       onbidState.status = 'error';
-      onbidState.error = 'ONBID_API_KEY 설정 후 검색할 수 있습니다.';
+      onbidState.error = '온비드 API 키 미설정 — 서버 설정 필요';
       renderIntoDom();
       return Promise.resolve();
     }
@@ -739,7 +739,7 @@
       return renderResultState(
         'error',
         onbidState.error || '온비드 조회에 실패했습니다.',
-        `${meta.detail} 조건을 줄이거나 ONBID_API_KEY 설정 상태를 확인하세요.`,
+        `${meta.detail}`,
         {
           label: '조회 실패',
           extra: `<p class="v2-note" data-onbid-failure-status>키 설정: ${esc(onbidState.config?.hasOnbid ? '설정됨' : '미설정')} · API 상태: ${esc(meta.label)}${onbidState.apiCheckedAt ? ` · 마지막 확인 ${esc(formatCheckedAt(onbidState.apiCheckedAt))}` : ''}</p>${renderUpstreamDiagnostic(onbidState.upstream)}${renderFailureChecklist('search')}<p class="v2-note">현재 조건: ${esc(filterSummary())}</p>`,
@@ -776,7 +776,7 @@
         <div class="v">총 ${esc(pageModel.totalCount.toLocaleString('ko-KR'))}건 · ${esc(String(pageModel.pageNo))} / ${esc(String(pageModel.totalPages))} 페이지</div>
         <p class="v2-note">${pageSummary}</p>
         <p class="v2-note">현재 조건: ${esc(filterSummary())}</p>
-        <p class="v2-note">상세 조회는 같은 온비드 탭 안에 표시합니다.${onbidState.requestId ? ` 요청ID: ${esc(onbidState.requestId)}` : ''}</p>
+        <p class="v2-note">${onbidState.requestId ? `요청ID: ${esc(onbidState.requestId)}` : ''}</p>
         <p class="v2-note">${esc(PAGINATION_HINT)}</p>
         ${renderDiagnosticNote(onbidState.diagnostic)}
         ${renderPagination('top')}
@@ -877,7 +877,6 @@
       <section class="v2-result-card" id="v2OnbidResultCard">
         <span class="v2-badge">온비드 결과</span>
         <h3>공매 물건 조회 결과</h3>
-        <p class="v2-note">공매 결과와 상세정보는 법원경매 사건 결과와 분리해 표시합니다.</p>
         <div class="v2-grid compact" id="v2OnbidResultArea">${renderResults()}</div>
       </section>
       ${renderDetail()}
@@ -919,7 +918,7 @@
               <button class="v2-btn" data-onbid-action="search" ${ready ? '' : 'disabled'}>${onbidState.status === 'loading' ? '조회 중...' : '온비드 물건 조회'}</button>
               <button class="v2-secondary-btn" data-onbid-action="sample-search" ${ready ? '' : 'disabled'}>서울 아파트 샘플</button>
               <button class="v2-secondary-btn" data-onbid-action="clear-filters">조건 초기화</button>
-              ${ready ? `<span class="v2-note">페이지당 ${esc(String(onbidState.numOfRows))}건씩 조회하고 이전/다음 페이지로 이동합니다.</span>` : '<span class="v2-note">ONBID_API_KEY 설정 후 조회할 수 있습니다.</span>'}
+              ${ready ? '' : '<span class="v2-note">온비드 API 키 미설정 — 서버 설정 필요</span>'}
             </div>
           </div>
         </div>

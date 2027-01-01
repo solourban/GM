@@ -630,9 +630,7 @@
     }
 
     const html = `
-      <span class="v2-badge">요약 복사</span>
       <h3>입찰 검토 요약 복사</h3>
-      <p class="v2-note">현재 권리분석 결과를 메모장, 카톡, 노션 등에 붙여넣기 쉬운 형태로 복사합니다.</p>
       <div class="v2-actions">
         <button type="button" class="v2-btn primary" id="v2CopySummaryBtn">검토 요약 복사</button>
         <span class="v2-note" id="v2CopySummaryStatus">${esc(copyStatusText)}</span>

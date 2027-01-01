@@ -199,12 +199,10 @@
   function renderControls(items) {
     return `
       <div class="v2-card" id="v2SavedTabControlsCard">
-        <span class="v2-badge">저장 후보</span>
         <h3>저장 후보 TOP 5</h3>
-        <p class="v2-note">저장한 입찰 검토 후보를 물건종류별로 좁혀 확인합니다.</p>
         ${items.length ? propertyTypes()?.render(items, selectedPropertyType, 'data-saved-property-type') || '' : ''}
         ${items.length ? `<div class="v2-pick-filter-row">${cleanToggleHtml()}</div>` : ''}
-        <p class="v2-note">저장 후보는 현재 브라우저에 보관됩니다.</p>
+        <p class="v2-note">브라우저에 저장됩니다.</p>
       </div>
     `;
   }
@@ -212,12 +210,10 @@
   function renderEmpty() {
     return `
       <section class="v2-result-card" id="v2SavedTabRuntimeCard">
-        <span class="v2-badge">검토 우선순위</span>
         <h3>저장 후보 검토 우선순위 TOP 5</h3>
-        <p class="v2-note">아직 저장된 후보가 없습니다. 매각기일 추천 또는 임시 비교 목록에서 입찰 검토 후보를 저장하면 이 탭에서 다음 확인 순서를 볼 수 있습니다.</p>
+        <p class="v2-note">저장된 후보가 없습니다. 추천·임시 비교 목록에서 후보를 저장하세요.</p>
         <div class="v2-grid compact">
           <div class="v2-info"><div class="k">저장 후보</div><div class="v">0건</div></div>
-          <div class="v2-info"><div class="k">보관 방식</div><div class="v">브라우저 localStorage</div></div>
           <div class="v2-info"><div class="k">판단 기준</div><div class="v">참고지표</div></div>
         </div>
       </section>
@@ -273,9 +269,7 @@
     const priceCount = filteredItems.filter(hasPriceCheck).length;
     return `
       <section class="v2-result-card" id="v2SavedTabRuntimeCard">
-        <span class="v2-badge">검토 우선순위</span>
         <h3>저장 후보 검토 우선순위 TOP 5</h3>
-        <p class="v2-note">저장 후보를 감정가 대비 최저가 비율, 유찰횟수, 용도, 매각기일, 메모, 권리분석, 시세 확인 여부를 참고지표로 정렬합니다.</p>
         <div class="v2-grid compact">
           <div class="v2-info"><div class="k">표시 / 전체</div><div class="v">${filteredItems.length} / ${items.length}건</div></div>
           <div class="v2-info"><div class="k">메모 보유</div><div class="v">${memoCount}건</div></div>

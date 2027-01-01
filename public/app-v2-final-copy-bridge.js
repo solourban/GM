@@ -244,7 +244,7 @@
       || null;
   }
 
-  const DEFAULT_STATUS = '종합 요약 복사 또는 전체 선택을 누르면 결과가 여기에 표시됩니다.';
+  const DEFAULT_STATUS = '';
 
   function renderStatus() {
     // 초기 렌더부터 상태 요소가 존재해야 버튼 클릭 결과가 사라지지 않는다.
@@ -256,13 +256,11 @@
   function renderCard(summary) {
     return `
       <section class="v2-card" id="${CARD_ID}" data-summary-signature="${esc(summarySignature(summary))}">
-        <span class="v2-badge">종합 요약</span>
         <h3>종합 판단 포함 요약</h3>
-        <p class="v2-note">버튼 한 번으로 권리·입지·실거래가·가격비교·최종 판단을 함께 복사합니다. 복사가 막히면 전체 선택 후 직접 복사하면 됩니다.</p>
+        <p class="v2-note">권리·입지·실거래·최종 판단을 한 번에 복사합니다.</p>
         <div class="v2-cta-row">
           <button type="button" class="v2-btn" data-final-copy-action="copy">종합 요약 복사</button>
           <button type="button" class="v2-secondary-btn" data-final-copy-action="select">전체 선택</button>
-          <span class="v2-note">카톡·메모장·노션에 바로 붙여넣기용</span>
         </div>
         ${renderStatus()}
         <textarea id="${TEXTAREA_ID}" readonly style="width:100%;min-height:300px;border:1px solid rgba(148,163,184,.35);border-radius:14px;padding:14px;font:13px/1.6 monospace;background:rgba(15,23,42,.03);white-space:pre-wrap;">${esc(summary)}</textarea>

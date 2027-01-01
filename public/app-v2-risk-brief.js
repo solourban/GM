@@ -135,7 +135,6 @@
     const inheritedText = confirmed ? money(inheritedTotal) : (inheritedTotal > 0 ? `${money(inheritedTotal)} (입력 기준)` : '미확인');
     const burdenText = confirmed ? money(practicalBurden) : (inheritedTotal > 0 ? money(practicalBurden) : '미확인');
     return `
-      <span class="v2-badge">판단 근거</span>
       <h3>위험 판단 근거</h3>
       <p class="v2-note">권리분석 결과에서 입찰 전 확인해야 할 리스크만 추렸습니다.</p>
       <div class="v2-grid compact">

@@ -1095,7 +1095,6 @@
       <section class="v2-result-card v2-pick-empty" id="v2PickEmptyCard">
         <span class="v2-badge">오늘의 PICK</span>
         <h3>아직 PICK 후보가 없습니다</h3>
-        <p class="v2-note">물건 검색에서 사건을 조회하고 권리분석을 실행하거나, 여러 사건 일괄조회·매각기일 추천에서 후보를 저장하면 권리클린과 예상 수익률을 기준으로 최대 5건을 여기에 골라 보여줍니다.</p>
         <ol class="v2-pick-steps">
           <li><strong>물건 검색</strong>에서 사건번호를 조회합니다.</li>
           <li><strong>내역입력</strong>에서 말소기준·임차인을 넣고 <strong>권리분석 실행</strong>을 누릅니다.</li>
@@ -1114,7 +1113,7 @@
       <section class="v2-result-card v2-pick-empty" id="v2PickFilteredEmptyCard">
         <span class="v2-badge">오늘의 PICK</span>
         <h3>조건에 맞는 PICK 후보가 없습니다</h3>
-        <p class="v2-note">현재 권리클린·최소 수익률·지역·물건종류 조건에 맞는 후보가 없습니다. 필터를 풀면 전체 ${total}건 중에서 다시 고릅니다.</p>
+        <p class="v2-note">현재 권리클린·최소 수익률·지역·물건종류 조건에 맞는 후보가 없습니다.</p>
         <div class="v2-cta-row">
           <button type="button" class="v2-secondary-btn" data-pick-reset-filters>필터 초기화</button>
         </div>
@@ -1231,7 +1230,6 @@
         <div class="v2-pick-view-head">
           <div>
             <h3>기일 경과·종결 (추천 제외) <span class="v2-pick-count">${entries.length}건</span></h3>
-            <p>매각기일이 지났거나 취하·변경·매각된 물건입니다. 신규 추천과 우선순위에서 제외했습니다.</p>
           </div>
         </div>
         <div class="v2-pick-list">

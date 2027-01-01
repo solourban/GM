@@ -96,7 +96,7 @@
         <div id="v2DocStatus" class="v2-form-message"></div>
         <ul id="v2DocWarnings" class="v2-doc-warnings" hidden></ul>
         <div id="v2DocReview" class="v2-doc-review" hidden></div>
-        <p class="v2-note">PDF는 서버에서 텍스트만 추출하며 파일을 저장하지 않습니다. 법원·사건번호가 현재 물건과 일치한다고 확인된 경우에만 반영합니다.</p>
+        <p class="v2-note">PDF는 텍스트만 추출하며 파일을 저장하지 않습니다. 법원·사건번호 일치 확인 후에만 반영합니다.</p>
       </div>
     `;
   }

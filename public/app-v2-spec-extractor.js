@@ -755,7 +755,7 @@
       ${confirmedReviewHtml()}
       <div class="v2-spec-empty">
         <strong>${activeDraft.rawText ? '원문이 변경되었습니다.' : '원문을 붙여넣어 주세요.'}</strong>
-        <p>${activeDraft.rawText ? '후보 추출을 눌러 현재 원문 기준 후보를 다시 확인하세요.' : '추출 전에는 Step 2 입력값과 권리분석 결과가 바뀌지 않습니다.'}</p>
+        <p>${activeDraft.rawText ? '후보 추출을 눌러 현재 원문 기준 후보를 다시 확인하세요.' : ''}</p>
       </div>
     `;
   }
@@ -873,7 +873,6 @@
           <span class="v2-spec-state" data-spec-state>${activeDraft.rawText.length > MAX_TEXT_LENGTH ? '글자 수 초과 · 미저장' : activeDraft.savedAt ? '세션 초안 저장됨' : '미작성'}</span>
         </div>
         <div class="v2-spec-actions">
-          <p class="v2-note">후보 추출만으로는 Step 2 입력값이나 권리분석 결과가 바뀌지 않습니다.</p>
           <span data-spec-selected-count>${selected ? `${selected.toLocaleString('ko-KR')}건 선택` : '미선택'}</span>
           <button type="button" class="v2-secondary-btn" data-spec-action="clear" ${activeDraft.rawText ? '' : 'disabled'}>초안 지우기</button>
           <button type="button" class="v2-secondary-btn" data-spec-action="extract" ${activeDraft.rawText.trim() ? '' : 'disabled'}>후보 추출</button>

@@ -239,9 +239,8 @@
 
     return `
       <section class="v2-result-card">
-        <span class="v2-badge">후보 비교</span>
         <h3>매각기일 후보 비교 요약</h3>
-        <p class="v2-note">조회된 후보 목록 안에서 먼저 볼 만한 기준을 단순 비교한 값입니다. 실제 입찰 판단은 단일 사건 조회 후 권리분석으로 확인하세요.</p>
+        <p class="v2-note">목록 내 단순 비교값입니다. 실제 판단은 단건 조회 후 권리분석으로 확인하세요.</p>
         <div class="v2-grid four">
           <div class="v2-info-box"><span>최저가 최저 후보</span><strong>${esc(lowestMinBid?.item?.caseNo || '-')}${lowestMinBid?.item?.itemNo ? ` · ${esc(lowestMinBid.item.itemNo)}번` : ''}</strong><small>${formatWon(lowestMinBid?.item?.minBid)}</small></div>
           <div class="v2-info-box"><span>할인율 큰 후보</span><strong>${esc(lowestRate?.item?.caseNo || '-')}${lowestRate?.item?.itemNo ? ` · ${esc(lowestRate.item.itemNo)}번` : ''}</strong><small>최저가율 ${percent(candidateMinBidRate(lowestRate?.item))} · 할인율 ${percent(lowestRate?.value)}</small></div>
@@ -264,7 +263,7 @@
       <section class="v2-result-card">
         <span class="v2-badge">최근 선택 후보</span>
         <h3>${esc(item.caseNo || '사건번호 미확인')}${item.itemNo ? ` · 물건번호 ${esc(item.itemNo)}` : ''}</h3>
-        <p class="v2-note">선택한 매각기일 후보입니다. 물건검색에서 기본정보 조회 후 권리분석을 진행하세요.</p>
+        <p class="v2-note">물건검색에서 기본정보 조회 후 권리분석으로 이어가세요.</p>
         <div class="v2-grid four">
           <div class="v2-info-box"><span>매각기일</span><strong>${esc(item.saleDate || '-')}</strong></div>
           <div class="v2-info-box"><span>용도</span><strong>${esc(item.usage || '-')}</strong></div>
@@ -412,17 +411,17 @@
     const hasResult = state.meta || state.items.length;
     const queriedEmpty = state.meta && !state.items.length && state.empty;
     return `
-      ${state.loading ? `<section class="v2-result-card"><div class="v2-loading"><span class="v2-spinner"></span><div><h3>매각기일 목록을 조회 중입니다.</h3><p class="v2-note">조회 결과는 이 영역에 표시됩니다.</p></div></div></section>` : ''}
+      ${state.loading ? `<section class="v2-result-card"><div class="v2-loading"><span class="v2-spinner"></span><div><h3>매각기일 목록을 조회 중입니다.</h3></div></div></section>` : ''}
       ${hasResult ? `
         <section class="v2-result-card" id="v2DateResultCard">
           <span class="v2-badge">매각기일</span>
           <h3>조회 결과</h3>
           <p class="v2-note" data-date-count-line>${esc(state.meta?.court || state.form.court)} ${displayDate(state.meta?.start || '')} ~ ${displayDate(state.meta?.end || '')} / 전체 ${totalMatchedCount()}개 물건 중 ${displayItems.length}건 표시${state.meta?.maxItemsPerCase ? ` (사건당 최대 ${esc(state.meta.maxItemsPerCase)}건)` : ''}${state.items.length > displayItems.length ? ` · 일괄매각 묶음 ${state.items.length - displayItems.length}건 접음` : ''}</p>
           <p class="v2-note" data-date-source-line>출처: ${esc(state.meta?.source?.provider || '대법원 법원경매정보 매각기일 목록')} · 조회 시점: ${esc(formatFetchedAt(state.meta?.fetchedAt))}${state.meta?.extractedCount && state.meta.extractedCount !== state.meta.matchedCount ? ` · 응답 물건 ${esc(state.meta.extractedCount)}개 중 조건 충족 ${esc(state.meta.matchedCount)}개` : ''}</p>
-          <p class="v2-note">검증 상태: 요청 법원과 응답 법원이 다르면 결과를 표시하지 않습니다. 목록의 유찰횟수는 회차-1 기준(기본정보와 동일)이며, 할인율 = 1 − 최저가율입니다.</p>
+          <p class="v2-note">유찰횟수 = 회차−1 · 할인율 = 1 − 최저가율</p>
           ${renderSortControls(state.items)}
           ${queriedEmpty ? renderQueriedEmptyState() : renderRows(displayItems)}
-          <p class="v2-note">관심 물건은 “이 물건 조회”로 물건검색 탭에 사건번호·물건번호를 옮긴 뒤, 기본정보 조회 버튼을 눌러 권리분석을 진행하세요.</p>
+          <p class="v2-note">“이 물건 조회” → 기본정보 조회 → 권리분석</p>
         </section>
         ${renderCandidateComparison()}
         ${renderSelectedCandidate()}
@@ -436,7 +435,6 @@
     panel.innerHTML = `
       <div class="v2-card">
         <h3>매각기일 추천</h3>
-        <p>법원과 기간을 선택해 매각기일 후보를 조회합니다.</p>
         <div class="v2-form v2-date-search-form">
           <label class="v2-field"><span>법원</span><select id="dateCourtV2">${renderCourtOptions()}</select></label>
           <label class="v2-field"><span>시작일</span><input id="dateStartV2" type="date" value="${esc(state.form.start)}"></label>
@@ -445,7 +443,7 @@
           <button id="dateFetchV2" class="v2-btn" ${state.loading ? 'disabled' : ''}>${state.loading ? '조회 중...' : '매각기일 조회'}</button>
         </div>
         <div id="dateMessageV2" class="${messageClass}">${esc(state.message)}</div>
-        <p class="v2-note">조회 결과는 단일 사건 조회로 다시 확인하세요. 기존 물건검색·권리분석 결과는 변경하지 않습니다.</p>
+        <p class="v2-note">조회 결과는 단일 사건 조회로 다시 확인하세요.</p>
       </div>
     `;
     const root = resultRoot();
