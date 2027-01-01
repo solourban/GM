@@ -1607,11 +1607,7 @@
         : ' 소득세법 제64조 특례(비교과세)는 적용하지 않았습니다 — 부동산매매업자 해당 여부를 확인해 선택하세요.';
       return `매매사업자(단타) 모드: 양도차익을 사업소득으로 보고 종합소득세(기본공제 250만 원·단기세율 미적용).${art64}${combined} 전용 85㎡ 초과 매도 시 건물분 부가가치세 10%를 매도가 기준으로 반영합니다. 정확한 세무 검토는 세무사 확인이 필요합니다.`;
     }
-    const housing = snapshot.propertyKind === 'housing';
-    const rates = housing ? SHORT_TERM_RATE.housing : SHORT_TERM_RATE.other;
-    const kindLabel = housing ? '주택' : (snapshot.propertyKind === 'non_housing' ? '비주택' : '물건종별 미확인(비주택 기준)');
-    const housingHint = housing ? '' : ' 주택(아파트·다세대·연립·단독·다가구·주거용 오피스텔)으로 확인되면 단기세율은 1년 미만 70% · 1~2년 60%로 계산됩니다.';
-    return `개인 양도세 모드: ${kindLabel} 단기 1년 미만 ${rates.UNDER_1Y}% · 1~2년 ${rates.ONE_TO_TWO_Y}%, 2년 이상 누진세율(6~45%+누진공제) + 지방소득세, 양도소득 기본공제 연 250만 원을 적용합니다.${housingHint}`;
+    return '개인 양도세 기준(소득세법 제104조) · 상세 세율은 \'세금 계산 가정 보기\'';
   }
 
   function buildingVatNoteText(snapshot) {
@@ -1931,13 +1927,11 @@
   function renderCard(card, report) {
     const yearHint = parseCaseYearHint(report?.case || report?.caseNo || report?.basic?.['사건번호'] || '');
     card.innerHTML = `
-      <span class="v2-badge">입찰가 산정</span>
       <h3>입찰가·필요 현금 계산</h3>
       <div class="v2-bid-error" data-bid-plan="inputErrors" role="alert" hidden></div>
       <div class="v2-year-hint ${esc(yearHint.tone)}" data-year-hint="bid-plan">
         <strong>${esc(yearHint.badge)}</strong>
         <span>${esc(yearHint.text)}</span>
-        <small>사건번호 연도는 감정 시점을 짐작하는 참고 지표입니다.</small>
       </div>
       <div class="v2-roi-highlight" data-bid-roi-highlight>
         <div class="v2-roi-highlight-head">
@@ -1946,9 +1940,8 @@
         </div>
         <strong data-bid-plan="roiHighlight">시세 입력 필요</strong>
         <span class="v2-profit-grade none" data-bid-plan="roiProfitGrade" title="예상 매도가를 입력하면 수익 등급을 표시합니다.">-</span>
-        <p data-bid-plan="roiHighlightNote">목표 매도가·예상 매도가를 입력하거나 실거래가를 조회하면 세후 기준 수익률을 계산합니다.</p>
+        <p data-bid-plan="roiHighlightNote">실거래·목표 매도가 없으면 감정가 기준 참고값</p>
       </div>
-      <p class="v2-note">입찰가, 대출, 보유비용, 매도비용을 넣어 필요 현금과 세후수익을 참고 계산합니다. 목표 매도가와 목표 수익을 넣으면 최대 응찰가를 역산합니다.</p>
       <p class="v2-note v2-bid-conflict-warning" data-bid-plan="equityConflictWarning" style="color:#b42318;font-weight:850;"></p>
       <p class="v2-note v2-bid-confirm-warning" data-bid-plan="confirmationWarning" style="color:#9a6700;font-weight:800;"></p>
       <div class="v2-form-block v2-bid-entry-block">
@@ -1963,7 +1956,7 @@
           <button type="button" class="v2-mode-btn" data-bid-mode="individual" aria-pressed="true">개인 양도세</button>
           <button type="button" class="v2-mode-btn" data-bid-mode="dealer" aria-pressed="false">매매사업자(단타)</button>
         </div>
-        <p class="v2-note" data-bid-plan="taxModeNote">개인 양도세 모드: 주택 단기 1년 미만 70% · 1~2년 60%, 비주택 1년 미만 50% · 1~2년 40%, 2년 이상 누진세율(6~45%+누진공제) + 지방소득세, 양도소득 기본공제 연 250만 원을 적용합니다(소득세법 제104조).</p>
+        <p class="v2-note" data-bid-plan="taxModeNote">개인 양도세 기준(소득세법 제104조) · 상세 세율은 '세금 계산 가정 보기'</p>
         <div class="v2-input-grid">
           ${inputHtml('exclusiveArea', '전용면적(㎡)', '예: 49.5 (85㎡ 초과 시 건물분 부가세·농특세)')}
           ${inputHtml('buildingRatio', '건물 비율(%) — 매매사업자 85㎡ 초과 부가세용', '기본 40')}
@@ -1982,7 +1975,7 @@
           <div class="v2-info-box"><span>세금 증분(합산−단독)</span><strong data-bid-plan="incomeTaxIncrement">-</strong><small data-bid-plan="otherIncomeNote">매매사업자 모드에서만 적용</small></div>
         </div>
         <h4 style="margin-top:14px;">목표 기반 최대 응찰가 역산</h4>
-        <p class="v2-note">목표 매도가(비우면 예상 매도가·유사 거래 중앙값·동일 단지 실거래 평균 사용)와 목표 세후 수익률(또는 최소 세후 순수익 금액)을 넣으면, 취득세·등기·수리·명도·이자·인수금·양도세를 모두 반영한 최대 응찰가(참고값)를 이진탐색으로 계산합니다.</p>
+        <p class="v2-note">목표 매도가·수익률을 넣으면 최대 응찰가를 역산합니다(참고값).</p>
         <div class="v2-input-grid">
           ${inputHtml('targetSalePrice', '목표 매도가', '비우면 예상 매도가 사용')}
           ${inputHtml('targetRoi', '목표 세후 수익률(%)', '예: 20')}
@@ -2025,12 +2018,11 @@
       </div>
       <div class="v2-form-block v2-bid-simulator-block">
         <h4>입찰가 5구간 시뮬레이터</h4>
-        <p class="v2-note">최저매각가부터 최대 응찰가(없으면 감정가 상한)까지 5구간으로 나눠 감정가 대비 낙찰가율·총 투자금·예상 세후 순수익·수익률을 비교합니다. 현재 과세 방식(매매사업자·건물분 부가세 포함)이 그대로 반영됩니다.</p>
+        <p class="v2-note">최저매각가~최대 응찰가 5구간 비교 · 현재 과세 방식 반영</p>
         <div id="v2BidSimulatorTable" data-bid-plan="bidSimulatorTable"></div>
       </div>
       <details class="v2-form-block v2-bid-advanced-inputs">
         <summary class="v2-bid-toggle">상세 비용·대출·세금 입력</summary>
-        <p class="v2-note">기본값으로 먼저 계산하고, 실제 비용이나 대출 조건이 있으면 이 영역에서 조정하세요.</p>
         <h4>취득·보유 비용</h4>
         <div class="v2-cta-row v2-bid-preset-row">
           <button type="button" class="v2-secondary-btn v2-bid-cost-preset-btn" data-bid-cost-preset>기본 비용 채우기</button>
@@ -2079,7 +2071,7 @@
           ${inputHtml('incomeTaxRate', '양도세/소득세율(%)', '비우면 보유기간·과세표준 자동')}
           ${inputHtml('localIncomeTaxRate', '양도세 지방세율(%)', '예: 10')}
         </div>
-        <p class="v2-note">양도세 자동 계산(소득세법 제104조): 주택은 보유 12개월 미만 70%, 12~24개월 미만 60%, 비주택(토지·상가 등)은 12개월 미만 50%, 12~24개월 미만 40%, 24개월 이상 누진세율(6~45%+누진공제) + 지방세 10% + 기본공제 250만 원. 양도세 취득가액에는 인수금액을 포함합니다. 물건종별이 미확인이면 비주택 기준으로 계산합니다.</p>
+        <p class="v2-note">양도세 자동 계산(소득세법 제104조, 단기세율·기본공제 250만 원). 물건종별 미확인 시 비주택 기준.</p>
         <h4 style="margin-top:14px;">월세 셋팅</h4>
         <div class="v2-input-grid">
           ${inputHtml('rentDeposit', '보증금', '예: 20,000,000')}
@@ -2155,15 +2147,11 @@
       </div>
       </details>
       <ul class="v2-list">
-        <li data-bid-plan="message">입찰가와 예상 매도가를 입력하면 필요 현금과 세후수익을 계산합니다.</li>
+        <li data-bid-plan="message"></li>
         <li>대출 가능 여부는 LTV, DSR, 지역 규제, 신용, 소득, 주택 수에 따라 달라집니다. 금융기관 확인이 필요합니다.</li>
-        <li>취득세율은 물건종별·가격구간으로 자동 제안하며 상세 입력에서 직접 바꿀 수 있습니다. 주택 전용 85㎡ 초과 시 농어촌특별세 0.2%를 자동 반영합니다.</li>
-        <li>입찰보증금은 입찰가와 무관하게 최저매각가격 × 입찰보증금률로 계산합니다(최저매각가격이 없을 때만 입찰가 기준 폴백).</li>
         <li>수익 등급: 우수(3,000만원 초과) · 양호(1,500~2,999만원) · 애매(1,500만원 미만) · 적자(0원 이하).</li>
-        <li>매도 중개수수료와 양도세는 비워두면 참고 계산기 기준으로 자동 산정합니다(보유기간 단기세율·기본공제 250만 원 가정 포함).</li>
         <li>세금 계산은 참고용입니다. 실제 양도세·소득세·지방세는 세무 전문가 확인이 필요합니다.</li>
         <li>권리관계와 명도 가능성은 원본 서류와 현장 확인이 필요합니다.</li>
-        <li>총 비용은 입찰가, 인수금액, 취득·보유·매도비용, 세금 참고액을 합산한 값입니다.</li>
       </ul>
       <details class="v2-form-block">
         <summary class="v2-bid-toggle">세금 계산 가정 보기</summary>

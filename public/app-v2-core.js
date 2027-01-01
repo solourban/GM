@@ -634,7 +634,7 @@
       el.textContent = '지원 법원 목록을 확인 중입니다.';
       return;
     }
-    el.textContent = `지원 법원 ${count}곳 기준으로 조회합니다. 목록에 없는 법원은 조회 전에 안내됩니다.`;
+    el.textContent = `지원 법원 ${count}곳`;
   }
 
   function isSelectedCourtSupported(court) {
@@ -755,7 +755,7 @@
     if (!root) return;
     if (state.status === 'idle') { root.innerHTML = ''; return; }
     if (state.status === 'loading' && !(options.preserveSuccess && state.raw)) {
-      root.innerHTML = `<div class="v2-result-card"><div class="v2-loading"><span class="v2-spinner"></span><div><h3>기본정보를 가져오는 중...</h3><p class="v2-note">조회 결과가 나오면 이 영역에 표시됩니다.</p></div></div></div>`;
+      root.innerHTML = `<div class="v2-result-card"><div class="v2-loading"><span class="v2-spinner"></span><div><h3>기본정보를 가져오는 중...</h3></div></div></div>`;
     } else if (state.status === 'error') {
       root.innerHTML = renderFetchFailureCard();
     } else {
@@ -993,7 +993,7 @@
         <span class="v2-badge">물건번호 선택</span>
         <h3>${esc(raw.caseNo || '')} · 물건 ${items.length}개</h3>
         <p class="v2-note">한 사건에 물건이 여러 개면 물건번호마다 감정가·최저가·유찰횟수가 다를 수 있습니다. 하나를 골라야 권리분석과 수익률 계산을 이어갈 수 있습니다.</p>
-        <p class="v2-note" data-failcount-note>유찰횟수는 대법원 물건상세 flbdNcnt와 매각기일 목록 yuchalCnt 공식 값 기준입니다. 공식 확인 전 물건은 '유찰 확인 전'으로 표시하며, 물건을 선택해 조회하면 공식 유찰횟수로 다시 확인합니다.</p>
+        <p class="v2-note" data-failcount-note>대법원 공식 유찰횟수 기준 · 확인 전에는 '유찰 확인 전'</p>
         ${batchSaleSummary(raw) ? `<p class="v2-note" data-batch-sale-note>${esc(batchSaleSummary(raw))}</p>` : ''}
         <div class="v2-form" style="grid-template-columns:minmax(220px,1.7fr) auto;">
           <label class="v2-field"><span>물건번호</span><select id="v2ItemNoSelect">
@@ -1045,7 +1045,7 @@
 
     if (needsItemSelection) {
       return `
-        ${state.status === 'loading' ? `<section class="v2-result-card"><div class="v2-loading"><span class="v2-spinner"></span><div><h3>새 조회를 진행 중입니다.</h3><p class="v2-note">기존 결과는 유지하고 최신 응답 도착 후 교체합니다.</p></div></div></section>` : ''}
+        ${state.status === 'loading' ? `<section class="v2-result-card"><div class="v2-loading"><span class="v2-spinner"></span><div><h3>새 조회를 진행 중입니다.</h3></div></div></section>` : ''}
         ${state.error ? renderFetchFailureCard('recent') : ''}
         ${renderItemGuardBanner(guard)}
         <section class="v2-result-card v2-case-overview-card">
@@ -1063,7 +1063,7 @@
     }
 
     return `
-      ${state.status === 'loading' ? `<section class="v2-result-card"><div class="v2-loading"><span class="v2-spinner"></span><div><h3>새 조회를 진행 중입니다.</h3><p class="v2-note">기존 결과는 유지하고 최신 응답 도착 후 교체합니다.</p></div></div></section>` : ''}
+      ${state.status === 'loading' ? `<section class="v2-result-card"><div class="v2-loading"><span class="v2-spinner"></span><div><h3>새 조회를 진행 중입니다.</h3></div></div></section>` : ''}
       ${state.error ? renderFetchFailureCard('recent') : ''}
       ${renderItemGuardBanner(guard)}
       ${state.itemPickerOpen && itemCount > 1 ? renderItemPicker(raw) : ''}
@@ -1160,7 +1160,7 @@
   }
 
   function renderStepGuideItem(label, title, note, ready) {
-    return `<div class="v2-step2-guide-item"><span>${esc(label)}</span><strong>${esc(title)}</strong><small>${esc(note)}</small>${stepStatusPill(ready)}</div>`;
+    return `<div class="v2-step2-guide-item"><span>${esc(label)}</span><strong>${esc(title)}</strong>${note ? `<small>${esc(note)}</small>` : ''}${stepStatusPill(ready)}</div>`;
   }
 
   function renderStep2Guide() {
@@ -1168,9 +1168,9 @@
     const tenantCount = filledRows(state.manual.tenants, ['name','moveIn','fixed','deposit']);
     const specialCount = filledRows(state.manual.specials, ['holder','date','amount']);
     return `<div class="v2-step2-guide">
-      ${renderStepGuideItem('필수 확인', '최선순위 권리', '등기부의 말소기준권리 후보를 먼저 입력합니다.', malsoReady)}
-      ${renderStepGuideItem('점유 확인', `임차인 ${tenantCount}명`, '전입일·확정일자·보증금은 대항력 판단의 기준입니다.', tenantCount > 0)}
-      ${renderStepGuideItem('선택 입력', `특수권리 ${specialCount}건`, '유치권·법정지상권 등 별도 위험 문구가 있을 때만 추가합니다.', specialCount > 0)}
+      ${renderStepGuideItem('필수 확인', '최선순위 권리', '', malsoReady)}
+      ${renderStepGuideItem('점유 확인', `임차인 ${tenantCount}명`, '', tenantCount > 0)}
+      ${renderStepGuideItem('선택 입력', `특수권리 ${specialCount}건`, '', specialCount > 0)}
     </div>`;
   }
 
@@ -1233,7 +1233,7 @@
     const c = confirmationState();
     const allConfirmed = c.officialDocs && c.tenants && c.specials;
     return `<div class="v2-step-section v2-step2-confirm" id="v2ConfirmationSection">
-      ${renderStepSectionHead('4. 확인 완료 체크', '공식 서류·임차인·특수권리를 모두 확인해야 위험도·권리클린·인수금액을 확정으로 표시합니다. 하나라도 미확인이면 “판단 보류 (미확인 항목 있음)”로 남습니다.', allConfirmed)}
+      ${renderStepSectionHead('4. 확인 완료 체크', '공식 서류·임차인·특수권리를 모두 확인해야 위험도·권리클린·인수금액을 확정으로 표시합니다.', allConfirmed)}
       <div class="v2-confirm-grid">${CONFIRMATION_FIELDS.map(renderConfirmationItem).join('')}</div>
       ${allConfirmed ? '' : `<p class="v2-note" style="color:#9a6700;">미확인 항목이 있어도 분석은 가능하지만, 결과는 확정이 아닌 <b>판단 보류</b>로 표시됩니다.</p>`}
     </div>`;
@@ -1248,23 +1248,23 @@
         <div>
           <span class="v2-badge">Step 2 입력</span>
           <h3>명세서·권리 입력</h3>
-          <p class="v2-note">등기부와 매각물건명세서에서 확인한 내용만 넣으세요. 입력값은 화면 상태에 즉시 저장되고, 분석 실패 시에도 유지됩니다.</p>
+          <p class="v2-note">등기부와 매각물건명세서에서 확인한 내용만 넣으세요.</p>
         </div>
         <button class="v2-small-btn" data-action="close-step2">입력 닫기</button>
       </div>
       ${renderStep2Guide()}
       <div id="v2SpecExtractorMount"></div>
       <div class="v2-step-section v2-step2-required">
-        ${renderStepSectionHead('1. 최선순위 권리', '말소기준권리 판단의 기준입니다. 접수일자와 권리종류를 원본 기준으로 입력하세요. 설정일과 지역으로 소액임차인 시행령 표가 자동 적용됩니다.', malsoReady)}
+        ${renderStepSectionHead('1. 최선순위 권리', '접수일·권리종류를 원본 기준으로 입력하세요. 설정일·지역으로 소액임차인 기준표가 자동 적용됩니다.', malsoReady)}
         <div class="v2-input-grid">${renderRegionSelect()}${input('malso.date','접수일자','예: 2020.05.01')}${select('malso.type','권리종류',['근저당권','저당권','압류','가압류','담보가등기','전세권','기타'])}${input('malso.holder','권리자','예: OO은행')}${input('malso.amount','채권금액','예: 120,000,000')}</div>
       </div>
       <div class="v2-step-section">
-        ${renderStepSectionHead('2. 임차인', '매각물건명세서의 점유자·전입일·확정일자·보증금과 배당요구 여부(있음/없음/미확인)·배당요구일·종기 충족 여부·대항력 발생일을 입력합니다. 배당요구 여부가 미확인이면 인수금액을 0원으로 확정하지 않습니다.', tenantCount > 0, '<button class="v2-small-btn" data-action="add-tenant">임차인 추가</button>')}
+        ${renderStepSectionHead('2. 임차인', '배당요구 여부가 미확인이면 인수금액을 0원으로 확정하지 않습니다.', tenantCount > 0, '<button class="v2-small-btn" data-action="add-tenant">임차인 추가</button>')}
         ${state.manual.tenants.map(renderTenant).join('')}
       </div>
       <div class="v2-step-section v2-step2-optional">
         ${renderStepSectionHead('3. 특수권리', '유치권·법정지상권처럼 별도 확인이 필요한 권리가 있으면 추가하세요.', specialCount > 0, '<button class="v2-small-btn" data-action="add-special">특수권리 추가</button>')}
-        ${state.manual.specials.length ? state.manual.specials.map(renderSpecial).join('') : '<p class="v2-note">특수권리 문구가 없으면 비워둬도 됩니다.</p>'}
+        ${state.manual.specials.map(renderSpecial).join('')}
       </div>
       ${renderConfirmationSection()}
       <div class="v2-cta-row v2-step2-actions">

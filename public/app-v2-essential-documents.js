@@ -433,11 +433,11 @@
     return `
       <span class="v2-badge">필수 문서</span>
       <h3>입찰 전 공식 문서 확인</h3>
-      <p class="v2-note">매각물건명세서·현황조사서·감정평가서 요약을 대법원 경매정보에서 바로 불러와 입찰 판단에 반영할 수 있습니다. 버튼을 누르기 전에는 문서 존재 여부와 공개 상태는 자동 판정하지 않습니다. 원문은 공식 사이트에서 한 번 더 확인하세요.</p>
+      <p class="v2-note">공고문 3종 요약을 불러옵니다. 자동 추출값은 원문과 대조하세요.</p>
       ${renderCaseGuide(info)}
       <div class="v2-cta-row">
         <button type="button" class="v2-btn" data-essential-fetch="documents" ${docState.loading ? 'disabled' : ''}>${docState.loading ? '공고문 불러오는 중...' : '무료 공고문 불러오기'}</button>
-        <span id="${FETCH_STATUS_ID}" class="v2-note" aria-live="polite">${esc(docState.status || '버튼을 누를 때만 대법원에 공고문 3종을 순차 조회합니다(호출 간 1.5초·사건별 캐시).')}</span>
+        <span id="${FETCH_STATUS_ID}" class="v2-note" aria-live="polite">${esc(docState.status || '')}</span>
       </div>
       ${renderDocumentRows(info)}
       ${renderDocumentsResult()}
@@ -446,7 +446,7 @@
         <button type="button" class="v2-secondary-btn" data-essential-copy="search">검색값 복사</button>
         <span id="${COPY_STATUS_ID}" class="v2-note" aria-live="polite"></span>
       </div>
-      <p class="v2-note">매각물건명세서의 임차인·배당요구·인수 문구, 현황조사서의 점유관계, 감정평가서의 면적·대지권·하자는 입찰 전 직접 확인 대상으로 남깁니다. 자동 추출 값은 참고값이며 원본과 대조해야 합니다.</p>
+      <p class="v2-note">자동 추출값은 참고값이며 원본과 대조해야 합니다.</p>
     `;
   }
 

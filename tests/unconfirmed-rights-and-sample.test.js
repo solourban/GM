@@ -455,7 +455,7 @@ global.fetch = async (url) => {
   assert.strictEqual(nonHousingSnap.propertyKind, 'non_housing');
   assert.strictEqual(nonHousingSnap.incomeTaxRate, 50);
   assert.ok(bidSrcP0.includes('소득세법 제104조'));
-  assert.ok(bidSrcP0.includes('주택은 보유 12개월 미만 70%, 12~24개월 미만 60%'));
+  assert.ok(bidSrcP0.includes('양도세 자동 계산(소득세법 제104조, 단기세율·기본공제 250만 원)'));
   console.log('✓ P0-4 소득세법 제104조 주택 70/60%·비주택 50/40% 분기');
 
   // ── 11. P0-5 문서 분석과 현재 물건 분리 ──────────────────────────

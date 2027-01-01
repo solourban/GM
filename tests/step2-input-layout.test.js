@@ -30,7 +30,7 @@ function forbidIncludes(source, needle, label) {
   'v2-step2-optional',
   'data-action="close-step2"',
   '등기부와 매각물건명세서에서 확인한 내용만 넣으세요.',
-  '특수권리 문구가 없으면 비워둬도 됩니다.',
+  '유치권·법정지상권처럼 별도 확인이 필요한 권리가 있으면 추가하세요.',
 ].forEach((needle) => requireIncludes(core, needle, `core ${needle}`));
 
 [

@@ -404,7 +404,7 @@
     const loading = state.pendingItemKey === rowKey(row);
     return `
       <label class="v2-field v2-bulk-item-field">
-        <span>물건번호 선택 (${items.length}개) — 선택하면 공식 상세로 다시 조회합니다</span>
+        <span>물건번호 선택 (${items.length}개)</span>
         <select data-bulk-item-select data-index="${index}" ${loading ? 'disabled' : ''}>
           <option value="">물건번호를 선택하세요</option>
           ${items.map((item) => `<option value="${esc(item.itemNo)}" ${String(item.itemNo) === selected ? 'selected' : ''}>${esc(itemOptionLabel(item))}</option>`).join('')}
@@ -423,7 +423,7 @@
         <button type="button" class="v2-small-btn" data-bulk-action="temp" data-index="${index}" ${disabled ? 'disabled' : ''}>임시비교</button>
         <button type="button" class="v2-small-btn" data-bulk-action="save" data-index="${index}" ${disabled ? 'disabled' : ''}>저장후보</button>
       </div>
-      ${display.needsItem ? '<p class="v2-note v2-bulk-need-item">물건번호 선택 필요 — 물건번호를 고른 뒤 저장·단건조회할 수 있습니다.</p>' : ''}
+      ${display.needsItem ? '<p class="v2-note v2-bulk-need-item">물건번호를 선택하세요.</p>' : ''}
     `;
   }
 
@@ -513,9 +513,7 @@
     const displayRows = visibleRows();
     return `
       <section class="v2-result-card" id="${RESULT_ID}">
-        <span class="v2-badge">일괄조회 결과</span>
         <h3>여러 사건 조회 결과</h3>
-        <p class="v2-note">성공한 사건은 단건조회로 열거나 임시 비교 목록·저장 후보로 보낼 수 있습니다. 다물건 사건은 물건번호를 선택한 뒤 저장합니다.</p>
         <div class="v2-grid compact">
           <div class="v2-info"><div class="k">성공</div><div class="v">${okCount}건</div></div>
           <div class="v2-info"><div class="k">실패</div><div class="v">${failCount}건</div></div>
@@ -532,9 +530,8 @@
   function renderCard() {
     return `
       <div class="v2-card" id="${CARD_ID}">
-        <span class="v2-badge">일괄조회</span>
         <h3>여러 사건 일괄조회</h3>
-        <p class="v2-note">한 줄에 하나씩 사건번호를 넣어 기본정보를 순차 조회합니다. 입력값과 결과는 현재 브라우저 세션에 보존됩니다.</p>
+        <p class="v2-note">한 줄에 하나씩 사건번호를 입력하세요.</p>
         <div class="v2-input-grid">
           <label class="v2-field"><span>기본 법원</span><select id="v2BulkCourt">${courtOptions()}</select></label>
           <label class="v2-field wide" style="grid-column:1/-1"><span>사건번호 목록</span><textarea id="v2BulkCases" rows="7" placeholder="예: 2024타경110754&#10;예: 천안지원 2024타경12345" style="width:100%; border:1px solid var(--line-2); border-radius:12px; padding:12px; font:inherit; resize:vertical;">${esc(state.inputText)}</textarea></label>

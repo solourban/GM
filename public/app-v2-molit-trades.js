@@ -405,17 +405,12 @@
   function renderWaiting(reason, location = null) {
     return `
       <section class="v2-result-card" id="${CARD_ID}">
-        <span class="v2-badge">실거래가 참고지표</span>
         <h3>국토부 실거래가 조회 대기</h3>
         <p class="v2-note">${esc(reason)}</p>
         <div class="v2-grid compact">
           ${info('현재 상태', '입지 기초정보 필요')}
-          ${info('필요 데이터', '법정동코드 LAWD_CD')}
-          ${info('조회 방식', '최근 계약월 순차 조회')}
-          ${info('보안 구조', '서버 프록시 사용')}
           ${info('법정동코드', location?.bCode || '-', 'wide')}
         </div>
-        <p class="v2-note">입지 기초정보 카드에서 주소 좌표와 법정동코드가 확인되면 이 카드가 자동으로 실거래가 결과 카드로 바뀝니다.</p>
       </section>
     `;
   }
@@ -423,7 +418,7 @@
   function renderLoading(location) {
     return `
       <section class="v2-result-card" id="${CARD_ID}">
-        <div class="v2-loading"><span class="v2-spinner"></span><div><h3>실거래가 기초 조회 중</h3><p class="v2-note">법정동코드 기준으로 최근 계약월 실거래가를 확인하고 있습니다. API 키는 서버에서만 사용됩니다.</p></div></div>
+        <div class="v2-loading"><span class="v2-spinner"></span><div><h3>실거래가 기초 조회 중</h3><p class="v2-note">법정동코드 기준으로 최근 계약월 실거래가를 확인하고 있습니다.</p></div></div>
         <p class="v2-note">법정동코드: ${esc(location?.bCode || '-')}</p>
       </section>
     `;
@@ -432,13 +427,11 @@
   function renderError(message, location) {
     return `
       <section class="v2-result-card" id="${CARD_ID}">
-        <span class="v2-badge">실거래가 참고지표</span>
         <h3>실거래가 조회 확인 필요</h3>
         <p class="v2-note">${esc(message)}</p>
         <div class="v2-grid compact">
           ${info('법정동코드', location?.bCode || '-')}
           ${info('LAWD_CD', lawdCdFromLocation(location) || '-')}
-          ${info('보안 구조', '서버 프록시 사용')}
         </div>
       </section>
     `;
@@ -885,7 +878,6 @@
   function renderUnsupportedTradeCard(support, location) {
     return `
       <section class="v2-result-card" id="${CARD_ID}" data-molit-unsupported="${esc(support.category)}">
-        <span class="v2-badge">실거래가 참고지표</span>
         <h3>주택 실거래 데이터 미지원</h3>
         <div class="v2-decision-strip warn">
           <span>${esc(`${support.usageLabel} · 아파트·오피스텔·연립·다세대 기준 미지원`)}</span>
@@ -906,10 +898,9 @@
   function renderSampleNotice() {
     return `
       <section class="v2-result-card" id="${CARD_ID}" data-molit-sample="1">
-        <span class="v2-badge">실거래가 참고지표</span>
         <h3>체험용 샘플 — 실거래가 API를 호출하지 않습니다</h3>
-        <p class="v2-note">샘플은 실제 주소가 아니어서 국토부 실거래가·거래 활발도 API를 호출하지 않습니다. 실제 물건을 조회하면 법정동코드 기준으로 자동으로 실거래가를 확인합니다.</p>
-        <div class="v2-molit-activity-wrap" id="v2MolitActivity"><p class="v2-note">샘플 모드에서는 거래 활발도 조회를 생략합니다.</p></div>
+        <p class="v2-note">샘플은 실제 주소가 아니어서 실거래가를 조회하지 않습니다.</p>
+        <div class="v2-molit-activity-wrap" id="v2MolitActivity"></div>
       </section>
     `;
   }
@@ -985,7 +976,7 @@
         <div class="v2-cta-row">
           <button type="button" class="v2-secondary-btn" data-molit-suggest="similar">목표 매도가에 중앙값 ${esc(median)} 반영</button>
         </div>
-        <p class="v2-note" id="v2MolitSimilarApplyNote">입찰가 단계의 '유사 거래 반영' 버튼과 같은 값입니다.</p>
+        <p class="v2-note" id="v2MolitSimilarApplyNote"></p>
       </div>
     `;
   }
@@ -1205,7 +1196,6 @@
       <section class="v2-result-card" id="${CARD_ID}">
         <div class="v2-result-head">
           <div>
-            <span class="v2-badge">실거래가 참고지표</span>
             <h3>국토부 실거래가 참고지표</h3>
             <p class="v2-note">법정동코드 기준 최근 계약월을 순차 조회했습니다. API 키는 브라우저에 노출되지 않습니다.</p>
           </div>
